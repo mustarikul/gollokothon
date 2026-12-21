@@ -1,0 +1,71 @@
+@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+
+package app.gollokothon.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.gollokothon.data.DlState
+import coil3.compose.AsyncImage
+
+@Composable
+fun Thumb(url: String?, modifier: Modifier = Modifier, corner: Dp = 20.dp) {
+    AsyncImage(
+        model = url,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .clip(RoundedCornerShape(corner))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    )
+}
+
+/** One button, four states: download / wavy progress / retry / play. */
+@Composable
+fun DownloadButton(
+    downloaded: Boolean,
+    state: DlState?,
+    onDownload: () -> Unit,
+    onPlay: () -> Unit,
+) {
+    when {
+        downloaded -> FilledTonalIconButton(onClick = onPlay) {
+            Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
+        }
+        state?.error != null -> IconButton(onClick = onDownload) {
+            Icon(Icons.Filled.Refresh, contentDescription = "Retry", tint = MaterialTheme.colorScheme.error)
+        }
+        state != null -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            val p = state.progress
+            if (p == null) CircularWavyProgressIndicator(Modifier.size(36.dp))
+            else CircularWavyProgressIndicator(progress = { p }, modifier = Modifier.size(36.dp))
+        }
+        else -> IconButton(onClick = onDownload) {
+            Icon(Icons.Filled.Download, contentDescription = "Download")
+        }
+    }
+}
+
+fun fmtTime(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0)
+    val h = total / 3600; val m = (total % 3600) / 60; val s = total % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}

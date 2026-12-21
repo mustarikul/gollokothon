@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.Gollokothon" parent="android:Theme.Material.NoActionBar" />
+</resources>
