@@ -2,6 +2,9 @@ package app.gollokothon.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.channel.ChannelInfo
@@ -10,16 +13,44 @@ import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.io.File
 
 object YouTubeRepo {
     const val CHANNEL_URL = "https://www.youtube.com/@kollol2.0"
     private const val MAX_PAGES = 15
     private val service get() = ServiceList.YouTube
+    private val json = Json { ignoreUnknownKeys = true }
+    private var cacheDir: File? = null
+
+    /** Browse results are cached as JSON so playlists open instantly and work offline. */
+    fun init(dir: File) { cacheDir = File(dir, "browse-cache").also { it.mkdirs() } }
+
+    private fun <T> read(name: String, s: KSerializer<T>): T? {
+        val d = cacheDir ?: return null
+        return runCatching { json.decodeFromString(s, File(d, name).readText()) }.getOrNull()
+    }
+
+    private fun <T> write(name: String, s: KSerializer<T>, v: T) {
+        val d = cacheDir ?: return
+        runCatching { File(d, name).writeText(json.encodeToString(s, v)) }
+    }
+
+    private fun listKey(url: String) =
+        Regex("list=([\\w-]+)").find(url)?.groupValues?.get(1) ?: Integer.toHexString(url.hashCode())
+
+    fun cachedPlaylists(): List<PlaylistStub>? =
+        read("playlists.json", ListSerializer(PlaylistStub.serializer()))
+
+    fun cachedVideos(playlistUrl: String): List<VideoStub>? =
+        read("videos_${listKey(playlistUrl)}.json", ListSerializer(VideoStub.serializer()))
 
     private fun InfoItem.bestThumb() = thumbnails.maxByOrNull { it.height }?.url
 
     private fun videoId(url: String): String =
         Regex("[?&]v=([\\w-]{6,})").find(url)?.groupValues?.get(1) ?: url.substringAfterLast('/')
+
+    /** Small, always-16:9, always-present YouTube thumbnail. */
+    fun thumbUrl(id: String) = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
 
     suspend fun playlists(): List<PlaylistStub> = withContext(Dispatchers.IO) {
         val channel = ChannelInfo.getInfo(service, CHANNEL_URL)
@@ -34,9 +65,9 @@ object YouTubeRepo {
             items += page.items
             next = page.nextPage
         }
-        items.filterIsInstance<PlaylistInfoItem>().map {
-            PlaylistStub(it.url, it.name, it.streamCount, it.bestThumb())
-        }
+        items.filterIsInstance<PlaylistInfoItem>()
+            .map { PlaylistStub(it.url, it.name, it.streamCount, it.bestThumb()) }
+            .also { write("playlists.json", ListSerializer(PlaylistStub.serializer()), it) }
     }
 
     suspend fun videos(playlistUrl: String): List<VideoStub> = withContext(Dispatchers.IO) {
@@ -50,7 +81,8 @@ object YouTubeRepo {
             next = page.nextPage
         }
         items.filterIsInstance<StreamInfoItem>().map {
-            VideoStub(videoId(it.url), it.url, it.name, it.duration, it.bestThumb(), it.uploaderName ?: "")
-        }
+            val id = videoId(it.url)
+            VideoStub(id, it.url, it.name, it.duration, thumbUrl(id), it.uploaderName ?: "")
+        }.also { write("videos_${listKey(playlistUrl)}.json", ListSerializer(VideoStub.serializer()), it) }
     }
 }

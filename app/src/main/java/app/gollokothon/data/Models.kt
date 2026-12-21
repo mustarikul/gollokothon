@@ -18,10 +18,15 @@ data class Episode(
     val hasCaptions: Boolean,
     val captionLang: String?,
     val downloadedAt: Long,
+    val playlist: String? = null,
+    val playlistUrl: String? = null,
+    val localThumb: String? = null,
 )
 
+@Serializable
 data class PlaylistStub(val url: String, val name: String, val count: Long, val thumb: String?)
 
+@Serializable
 data class VideoStub(
     val id: String,
     val url: String,

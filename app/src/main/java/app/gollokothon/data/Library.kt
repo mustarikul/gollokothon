@@ -9,7 +9,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * On-disk library: <externalFiles>/episodes/<videoId>/{meta.json, captions.json, audio.*}
+ * On-disk library: <externalFiles>/episodes/<videoId>/{meta.json, captions.json, thumb.jpg, audio.*}
  * meta.json is written last, so a half-finished download never shows up.
  */
 class Library(ctx: Context) {
@@ -22,14 +22,35 @@ class Library(ctx: Context) {
     fun dir(id: String) = File(root, id)
     fun has(id: String) = File(dir(id), "meta.json").exists()
     fun audioFile(e: Episode) = File(dir(e.id), e.audio)
+    fun thumbFile(id: String) = File(dir(id), "thumb.jpg")
+
+    /** Local copy if we have one (works offline, never fails), else the remote URL. */
+    fun thumbModel(e: Episode): Any? = e.localThumb?.let { File(dir(e.id), it) }?.takeIf { it.exists() } ?: e.thumb
 
     fun cues(id: String): List<Cue> = runCatching {
         json.decodeFromString(ListSerializer(Cue.serializer()), File(dir(id), "captions.json").readText())
     }.getOrDefault(emptyList())
 
+    private fun writeMeta(e: Episode) =
+        File(dir(e.id), "meta.json").writeText(json.encodeToString(Episode.serializer(), e))
+
     fun save(e: Episode, cues: List<Cue>) {
         File(dir(e.id), "captions.json").writeText(json.encodeToString(ListSerializer(Cue.serializer()), cues))
-        File(dir(e.id), "meta.json").writeText(json.encodeToString(Episode.serializer(), e))
+        writeMeta(e)
+        _episodes.value = scan()
+    }
+
+    fun updateMeta(e: Episode) {
+        if (!has(e.id)) return
+        writeMeta(e)
+        _episodes.value = scan()
+    }
+
+    /** Tag episodes that don't belong to a playlist yet. */
+    fun assignPlaylist(ids: Set<String>, name: String, url: String) {
+        val todo = _episodes.value.filter { it.playlist == null && it.id in ids }
+        if (todo.isEmpty()) return
+        todo.forEach { writeMeta(it.copy(playlist = name, playlistUrl = url)) }
         _episodes.value = scan()
     }
 

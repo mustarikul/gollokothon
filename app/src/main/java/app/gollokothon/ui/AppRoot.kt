@@ -29,6 +29,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,7 +46,7 @@ import app.gollokothon.MainViewModel
 import app.gollokothon.data.PlaylistStub
 
 @Composable
-fun AppRoot(vm: MainViewModel = viewModel()) {
+fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var openPlaylist by remember { mutableStateOf<PlaylistStub?>(null) }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
@@ -53,6 +54,8 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
     val ui by vm.player.ui.collectAsStateWithLifecycle()
     val episodes by vm.library.collectAsStateWithLifecycle()
     val current = episodes.firstOrNull { it.id == ui.id }
+
+    LaunchedEffect(openPlayerSignal) { if (openPlayerSignal > 0) showPlayer = true }
 
     fun play(id: String) { vm.play(id); showPlayer = true }
 
@@ -64,7 +67,7 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
             bottomBar = {
                 Column {
                     if (current != null) MiniPlayer(
-                        title = current.title, thumb = current.thumb, playing = ui.playing,
+                        title = current.title, thumb = vm.thumb(current), playing = ui.playing,
                         onToggle = vm.player::toggle, onOpen = { showPlayer = true },
                     )
                     NavigationBar {
@@ -98,7 +101,7 @@ fun AppRoot(vm: MainViewModel = viewModel()) {
 }
 
 @Composable
-private fun MiniPlayer(title: String, thumb: String?, playing: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
+private fun MiniPlayer(title: String, thumb: Any?, playing: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Thumb(thumb, Modifier.size(44.dp), 10.dp)

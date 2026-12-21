@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -89,6 +93,7 @@ fun PlaylistScreen(vm: MainViewModel, playlist: PlaylistStub, onBack: () -> Unit
     val state by vm.videos.collectAsStateWithLifecycle()
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
+    val captions by vm.captions.collectAsStateWithLifecycle()
     val have = library.map { it.id }.toSet()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -118,6 +123,8 @@ fun PlaylistScreen(vm: MainViewModel, playlist: PlaylistStub, onBack: () -> Unit
                 is Load.Ok -> LazyColumn {
                     items(s.value, key = { it.id }) { v ->
                         val dl = downloads[v.id]
+                        LaunchedEffect(v.id) { vm.probe(v) }
+                        val hasCc = captions[v.id] ?: library.firstOrNull { it.id == v.id }?.hasCaptions
                         ListItem(
                             leadingContent = { Thumb(v.thumb, Modifier.size(width = 96.dp, height = 54.dp), 12.dp) },
                             headlineContent = { Text(v.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
@@ -127,7 +134,10 @@ fun PlaylistScreen(vm: MainViewModel, playlist: PlaylistStub, onBack: () -> Unit
                                     dl != null -> dl.stage
                                     else -> fmtTime(v.durationSec * 1000)
                                 }
-                                Text(line, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (hasCc == true && dl == null) { CcBadge(); Spacer(Modifier.width(8.dp)) }
+                                    Text(line, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                }
                             },
                             trailingContent = {
                                 DownloadButton(

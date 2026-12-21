@@ -1,6 +1,18 @@
 package app.gollokothon.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
@@ -11,9 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +55,13 @@ fun Transcript(cues: List<Cue>, positionMs: Long, onSeek: (Long) -> Unit, modifi
     val listState = rememberLazyListState()
     var follow by remember { mutableStateOf(true) }
 
+    // Dim lines are an OPAQUE blend of text over background, not a translucent text colour.
+    // Translucent colour makes overlapping Bengali glyph parts (conjuncts, matras) draw twice and
+    // look brighter where they overlap; a solid colour renders every glyph evenly.
+    val on = MaterialTheme.colorScheme.onSurface
+    val surface = MaterialTheme.colorScheme.surface
+    val dim = remember(on, surface) { lerp(surface, on, 0.42f) }
+
     // Dragging the list by hand pauses auto-follow.
     LaunchedEffect(listState) {
         listState.interactionSource.interactions.collect { if (it is DragInteraction.Start) follow = false }
@@ -64,8 +81,7 @@ fun Transcript(cues: List<Cue>, positionMs: Long, onSeek: (Long) -> Unit, modifi
         ) {
             itemsIndexed(cues, key = { i, c -> "$i-${c.s}" }) { i, cue ->
                 val color by animateColorAsState(
-                    if (i == active) MaterialTheme.colorScheme.onSurface
-                    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                    if (i == active) on else dim,
                     label = "cue",
                 )
                 Text(
@@ -81,13 +97,21 @@ fun Transcript(cues: List<Cue>, positionMs: Long, onSeek: (Long) -> Unit, modifi
                 )
             }
         }
-        if (!follow) {
-            SuggestionChip(
+        AnimatedVisibility(
+            visible = !follow,
+            enter = fadeIn() + scaleIn(),
+            exit = fadeOut() + scaleOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 60.dp),
+        ) {
+            ExtendedFloatingActionButton(
                 onClick = { follow = true },
-                label = { Text("Jump to current line") },
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
-            )
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
+                Icon(Icons.Filled.MyLocation, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Jump to current line", style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }

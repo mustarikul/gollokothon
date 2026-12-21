@@ -4,6 +4,10 @@ package app.gollokothon.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,7 +31,7 @@ import app.gollokothon.data.DlState
 import coil3.compose.AsyncImage
 
 @Composable
-fun Thumb(url: String?, modifier: Modifier = Modifier, corner: Dp = 20.dp) {
+fun Thumb(url: Any?, modifier: Modifier = Modifier, corner: Dp = 20.dp) {
     AsyncImage(
         model = url,
         contentDescription = null,
@@ -61,6 +65,21 @@ fun DownloadButton(
         else -> IconButton(onClick = onDownload) {
             Icon(Icons.Filled.Download, contentDescription = "Download")
         }
+    }
+}
+
+@Composable
+fun CcBadge(modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+        modifier = modifier,
+    ) {
+        Text(
+            "CC", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
     }
 }
 

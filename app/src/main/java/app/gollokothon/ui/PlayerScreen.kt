@@ -32,7 +32,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +59,14 @@ fun PlayerScreen(vm: MainViewModel, onClose: () -> Unit) {
     val ep = episodes.firstOrNull { it.id == ui.id }
     val bg = MaterialTheme.colorScheme.surface
 
+    // Keep the screen awake while captions are scrolling by.
+    val view = LocalView.current
+    val keepOn = ui.playing && cues.isNotEmpty()
+    DisposableEffect(keepOn) {
+        view.keepScreenOn = keepOn
+        onDispose { view.keepScreenOn = false }
+    }
+
     Surface(Modifier.fillMaxSize(), color = bg) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             // Header
@@ -65,7 +75,7 @@ fun PlayerScreen(vm: MainViewModel, onClose: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Close player") }
-                Thumb(ep?.thumb, Modifier.size(48.dp), 12.dp)
+                Thumb(ep?.let(vm::thumb), Modifier.size(48.dp), 12.dp)
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(ep?.title ?: "", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
@@ -83,7 +93,7 @@ fun PlayerScreen(vm: MainViewModel, onClose: () -> Unit) {
                         verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Thumb(ep?.thumb, Modifier.fillMaxWidth().height(200.dp), 32.dp)
+                        Thumb(ep?.let(vm::thumb), Modifier.fillMaxWidth().height(200.dp), 32.dp)
                         Text(
                             "No captions for this episode",
                             style = MaterialTheme.typography.bodyMedium,

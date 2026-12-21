@@ -18,11 +18,17 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
-import org.schabi.newpipe.extractor.stream.SubtitlesStream
 import java.io.File
 
-/** Downloads audio + Bengali captions for an episode. Two at a time, the rest queue. */
-class Downloads(private val lib: Library, private val http: OkHttpClient) {
+private const val ANDROID_UA = "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
+private const val IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+
+/** Downloads audio + Bengali captions + thumbnail. Two at a time, the rest queue. */
+class Downloads(
+    private val lib: Library,
+    private val http: OkHttpClient,
+    private val cc: CaptionIndex,
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Semaphore(2)
     private val _state = MutableStateFlow<Map<String, DlState>>(emptyMap())
@@ -30,14 +36,14 @@ class Downloads(private val lib: Library, private val http: OkHttpClient) {
 
     private fun set(id: String, s: DlState?) = _state.update { if (s == null) it - id else it + (id to s) }
 
-    fun start(v: VideoStub) {
+    fun start(v: VideoStub, playlist: PlaylistStub?) {
         val cur = _state.value[v.id]
         if ((cur != null && cur.error == null) || lib.has(v.id)) return
         set(v.id, DlState(null, "Queued"))
         scope.launch {
             gate.withPermit {
                 try {
-                    run(v)
+                    run(v, playlist)
                     set(v.id, null)
                 } catch (e: CancellationException) {
                     throw e
@@ -49,25 +55,52 @@ class Downloads(private val lib: Library, private val http: OkHttpClient) {
         }
     }
 
-    fun dismiss(id: String) = set(id, null)
+    /** Older downloads may have no saved thumbnail; fetch one so the library never shows blanks. */
+    fun repairThumbs() {
+        scope.launch {
+            lib.episodes.value.filter { it.localThumb == null }.forEach { e ->
+                if (saveThumb(e.id, lib.thumbFile(e.id), emptyList())) lib.updateMeta(e.copy(localThumb = "thumb.jpg"))
+            }
+        }
+    }
 
-    private fun run(v: VideoStub) {
+    private fun run(v: VideoStub, playlist: PlaylistStub?) {
         set(v.id, DlState(null, "Fetching info"))
         val info = StreamInfo.getInfo(ServiceList.YouTube, v.url)
 
-        val audio = info.audioStreams
+        // Best few audio streams; different ones come from different YouTube clients, so if one
+        // gets a 403 we simply try the next.
+        val candidates = info.audioStreams
             .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
             .sortedWith(compareByDescending<AudioStream> { it.format == MediaFormat.M4A }.thenByDescending { it.averageBitrate })
-            .firstOrNull() ?: error("No downloadable audio stream found")
+            .take(5)
+        if (candidates.isEmpty()) error("No downloadable audio stream found")
 
         set(v.id, DlState(null, "Captions"))
-        val (cues, lang) = runCatching { fetchCues(info.subtitles) }.getOrDefault(emptyList<Cue>() to null)
+        val (cues, lang) = runCatching { fetchCues(info) }.getOrDefault(emptyList<Cue>() to null)
+        cc.set(v.id, cues.isNotEmpty())
 
         val dir = lib.dir(v.id).apply { mkdirs() }
-        val ext = audio.format?.suffix ?: "m4a"
+        val gotThumb = saveThumb(v.id, lib.thumbFile(v.id), info.thumbnails.sortedByDescending { it.height }.map { it.url })
+
         val part = File(dir, "audio.part")
-        fetchAudio(audio.content, part) { set(v.id, DlState(it, "Downloading audio")) }
-        val audioName = "audio.$ext"
+        var chosen: AudioStream? = null
+        var lastError: Throwable? = null
+        for ((i, a) in candidates.withIndex()) {
+            try {
+                fetchAudio(a, part) { set(v.id, DlState(it, if (i == 0) "Downloading audio" else "Downloading audio (try ${i + 1})")) }
+                chosen = a
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                lastError = e
+                part.delete()
+            }
+        }
+        val audio = chosen ?: throw (lastError ?: IllegalStateException("Audio download failed"))
+
+        val audioName = "audio.${audio.format?.suffix ?: "m4a"}"
         part.renameTo(File(dir, audioName))
 
         lib.save(
@@ -76,62 +109,95 @@ class Downloads(private val lib: Library, private val http: OkHttpClient) {
                 title = info.name.ifBlank { v.title },
                 channel = info.uploaderName ?: v.uploader,
                 durationSec = if (info.duration > 0) info.duration else v.durationSec,
-                thumb = info.thumbnails.maxByOrNull { it.height }?.url ?: v.thumb,
+                thumb = YouTubeRepo.thumbUrl(v.id),
                 audio = audioName,
                 hasCaptions = cues.isNotEmpty(),
                 captionLang = lang,
                 downloadedAt = System.currentTimeMillis(),
+                playlist = playlist?.name,
+                playlistUrl = playlist?.url,
+                localThumb = if (gotThumb) "thumb.jpg" else null,
             ),
             cues,
         )
     }
 
-    /** Prefer Bengali manual captions, then Bengali auto-generated. Always ask for VTT. */
-    private fun fetchCues(subs: List<SubtitlesStream>): Pair<List<Cue>, String?> {
-        val bn = subs.filter { it.languageTag.startsWith("bn", ignoreCase = true) }
-        val pick = bn.firstOrNull { !it.isAutoGenerated } ?: bn.firstOrNull() ?: return emptyList<Cue>() to null
-        if (!pick.isUrl) return emptyList<Cue>() to null
-        val url = pick.content.let { if (Regex("fmt=[^&]*").containsMatchIn(it)) it.replace(Regex("fmt=[^&]*"), "fmt=vtt") else "$it&fmt=vtt" }
-        val text = http.newCall(Request.Builder().url(url).header("User-Agent", USER_AGENT).build()).execute().use { r ->
-            if (!r.isSuccessful) error("Captions HTTP ${r.code}")
-            r.body.string()
+    private fun get(url: String, ua: String = USER_AGENT): ByteArray =
+        http.newCall(Request.Builder().url(url).header("User-Agent", ua).build()).execute().use { r ->
+            if (!r.isSuccessful) error("HTTP ${r.code}")
+            r.body.bytes()
         }
+
+    private fun saveThumb(id: String, out: File, extra: List<String>): Boolean {
+        out.parentFile?.mkdirs()
+        val urls = listOf("https://i.ytimg.com/vi/$id/hq720.jpg") + extra + YouTubeRepo.thumbUrl(id)
+        for (u in urls) {
+            val bytes = runCatching { get(u) }.getOrNull() ?: continue
+            if (bytes.size > 2000) { out.writeBytes(bytes); return true }
+        }
+        return false
+    }
+
+    private fun fetchCues(info: StreamInfo): Pair<List<Cue>, String?> {
+        val pick = pickBengali(info.subtitles) ?: return emptyList<Cue>() to null
+        if (!pick.isUrl) return emptyList<Cue>() to null
+        val url = pick.content.let {
+            if (Regex("fmt=[^&]*").containsMatchIn(it)) it.replace(Regex("fmt=[^&]*"), "fmt=vtt") else "$it&fmt=vtt"
+        }
+        val text = String(get(url), Charsets.UTF_8)
         val tag = pick.languageTag + if (pick.isAutoGenerated) " (auto)" else ""
         return Vtt.parse(text) to tag
     }
 
-    /** googlevideo throttles long single requests, so pull the file in ~9.5 MB ranged chunks. */
-    private fun fetchAudio(url: String, out: File, onProgress: (Float) -> Unit) {
+    private fun userAgentFor(url: String): String =
+        when (Regex("[?&]c=([A-Z0-9_]+)").find(url)?.groupValues?.get(1)) {
+            "ANDROID" -> ANDROID_UA
+            "IOS" -> IOS_UA
+            else -> USER_AGENT
+        }
+
+    /**
+     * googlevideo throttles long single requests and 403s requests whose User-Agent doesn't match the
+     * client that minted the URL. So: ~9.5 MB chunks via the `range` URL parameter (what NewPipe does),
+     * with the matching client User-Agent.
+     */
+    private fun fetchAudio(stream: AudioStream, out: File, onProgress: (Float) -> Unit) {
+        val base = stream.content
+        val ua = userAgentFor(base)
+        val total = stream.itagItem?.contentLength?.takeIf { it > 0 } ?: -1L
         val chunk = 9_500_000L
         var pos = 0L
-        var total = -1L
+        var n = 0
         out.outputStream().buffered().use { os ->
             val buf = ByteArray(64 * 1024)
             while (true) {
-                val req = Request.Builder().url(url)
-                    .header("User-Agent", USER_AGENT)
-                    .header("Range", "bytes=$pos-${pos + chunk - 1}")
+                val end = if (total > 0) minOf(pos + chunk - 1, total - 1) else pos + chunk - 1
+                val wanted = end - pos + 1
+                val sep = if (base.contains('?')) "&" else "?"
+                val req = Request.Builder()
+                    .url("$base${sep}range=$pos-$end&rn=${++n}")
+                    .header("User-Agent", ua)
                     .build()
                 var read = 0L
+                var finished = false
                 http.newCall(req).execute().use { r ->
+                    if (r.code == 416 && pos > 0) { finished = true; return@use }
                     if (!r.isSuccessful) error("Audio HTTP ${r.code}")
-                    if (total < 0) {
-                        total = r.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
-                            ?: r.body.contentLength()
-                    }
                     r.body.byteStream().use { ins ->
                         while (true) {
-                            val n = ins.read(buf)
-                            if (n < 0) break
-                            os.write(buf, 0, n)
-                            read += n
+                            val k = ins.read(buf)
+                            if (k < 0) break
+                            os.write(buf, 0, k)
+                            read += k
                             if (total > 0) onProgress(((pos + read).toFloat() / total).coerceIn(0f, 1f))
                         }
                     }
                 }
                 pos += read
-                if (read < chunk || (total in 1..pos)) break
+                if (finished || read == 0L || read < wanted || (total > 0 && pos >= total)) break
             }
         }
+        if (pos == 0L) error("Empty audio response")
+        if (total > 0 && pos < total) error("Incomplete download ($pos of $total bytes)")
     }
 }
