@@ -123,7 +123,6 @@ fun PlaylistScreen(vm: MainViewModel, playlist: PlaylistStub, onBack: () -> Unit
                 is Load.Ok -> LazyColumn {
                     items(s.value, key = { it.id }) { v ->
                         val dl = downloads[v.id]
-                        LaunchedEffect(v.id) { vm.probe(v) }
                         val hasCc = captions[v.id] ?: library.firstOrNull { it.id == v.id }?.hasCaptions
                         ListItem(
                             leadingContent = { Thumb(v.thumb, Modifier.size(width = 96.dp, height = 54.dp), 12.dp) },

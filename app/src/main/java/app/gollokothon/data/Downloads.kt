@@ -19,6 +19,7 @@ import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.File
+import kotlin.math.abs
 
 private const val ANDROID_UA = "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
 private const val IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
@@ -28,6 +29,7 @@ class Downloads(
     private val lib: Library,
     private val http: OkHttpClient,
     private val cc: CaptionIndex,
+    private val compact: () -> Boolean,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Semaphore(2)
@@ -35,6 +37,9 @@ class Downloads(
     val state: StateFlow<Map<String, DlState>> = _state.asStateFlow()
 
     private fun set(id: String, s: DlState?) = _state.update { if (s == null) it - id else it + (id to s) }
+
+    /** True while any download is queued or running. */
+    fun busy() = _state.value.values.any { it.error == null }
 
     fun start(v: VideoStub, playlist: PlaylistStub?) {
         val cur = _state.value[v.id]
@@ -70,10 +75,18 @@ class Downloads(
 
         // Best few audio streams; different ones come from different YouTube clients, so if one
         // gets a 403 we simply try the next.
-        val candidates = info.audioStreams
+        val usable = info.audioStreams
             .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+        val best = usable
             .sortedWith(compareByDescending<AudioStream> { it.format == MediaFormat.M4A }.thenByDescending { it.averageBitrate })
-            .take(5)
+        val candidates = (
+            if (compact()) {
+                // Compact: Opus stream closest to ~70 kbps (still clear for speech), best as fallback.
+                val opus = usable.filter { it.format == MediaFormat.WEBMA_OPUS && it.averageBitrate > 0 }
+                    .sortedBy { abs(it.averageBitrate - 70) }
+                opus + best.filter { it !in opus }
+            } else best
+            ).take(5)
         if (candidates.isEmpty()) error("No downloadable audio stream found")
 
         set(v.id, DlState(null, "Captions"))

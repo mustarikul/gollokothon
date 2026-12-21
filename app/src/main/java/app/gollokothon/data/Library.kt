@@ -22,6 +22,8 @@ class Library(ctx: Context) {
     fun dir(id: String) = File(root, id)
     fun has(id: String) = File(dir(id), "meta.json").exists()
     fun audioFile(e: Episode) = File(dir(e.id), e.audio)
+    fun audioSize(e: Episode): Long = audioFile(e).length()
+    fun totalBytes(): Long = root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     fun thumbFile(id: String) = File(dir(id), "thumb.jpg")
 
     /** Local copy if we have one (works offline, never fails), else the remote URL. */

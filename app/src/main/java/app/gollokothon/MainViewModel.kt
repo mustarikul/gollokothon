@@ -11,15 +11,16 @@ import app.gollokothon.data.VideoStub
 import app.gollokothon.data.YouTubeRepo
 import app.gollokothon.data.pickBengali
 import app.gollokothon.player.PlayerController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.stream.StreamInfo
@@ -30,6 +31,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val library = g.library.episodes
     val downloads = g.downloads.state
     val captions = g.captionIndex.map
+    val compact = g.settings.compact
     val player = PlayerController(app, viewModelScope)
 
     private val _playlists = MutableStateFlow<Load<List<PlaylistStub>>>(Load.Loading)
@@ -42,8 +44,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val cues: StateFlow<List<Cue>> = _cues.asStateFlow()
 
     private var currentPlaylist: PlaylistStub? = null
-    private val probeGate = Semaphore(2)
-    private val probing = HashSet<String>()
+    private var probeJob: Job? = null
 
     init {
         loadPlaylists()
@@ -77,9 +78,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { YouTubeRepo.videos(p.url) }.fold(
                 {
                     _videos.value = Load.Ok(it)
-                    g.library.assignPlaylist(it.map { v -> v.id }.toSet(), p.name, p.url)
+                    runCatching { g.library.assignPlaylist(it.map { v -> v.id }.toSet(), p.name, p.url) }
+                    probePlaylist(it)
                 },
-                { if (cached == null) _videos.value = Load.Err(it.message ?: it.javaClass.simpleName) },
+                {
+                    if (cached == null) _videos.value = Load.Err(it.message ?: it.javaClass.simpleName)
+                    else probePlaylist(cached)
+                },
             )
         }
     }
@@ -90,24 +95,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             for (p in list) {
                 if (g.library.episodes.value.none { it.playlist == null }) break
                 val vids = runCatching { YouTubeRepo.videos(p.url) }.getOrNull() ?: continue
-                g.library.assignPlaylist(vids.map { it.id }.toSet(), p.name, p.url)
+                runCatching { g.library.assignPlaylist(vids.map { it.id }.toSet(), p.name, p.url) }
             }
         }
     }
 
-    /** Lazily checks whether a video has Bengali captions, so the list can show a CC badge. */
-    fun probe(v: VideoStub) {
-        if (g.captionIndex.has(v.id) || !probing.add(v.id)) return
-        viewModelScope.launch(Dispatchers.IO) {
-            probeGate.withPermit {
-                runCatching {
+    /**
+     * Finds out which videos have Bengali captions so the list can show a CC badge before downloading.
+     * One lookup at a time, with a pause between, and paused while downloads run: each lookup is a
+     * heavy YouTube request, and doing many at once is slow, memory-hungry and can get us rate-limited.
+     * Results are remembered, so each video is only ever checked once.
+     */
+    private fun probePlaylist(list: List<VideoStub>) {
+        probeJob?.cancel()
+        probeJob = viewModelScope.launch(Dispatchers.IO) {
+            var failures = 0
+            for (v in list) {
+                if (g.captionIndex.has(v.id)) continue
+                while (g.downloads.busy()) delay(3000)
+                try {
                     val info = StreamInfo.getInfo(ServiceList.YouTube, v.url)
                     g.captionIndex.set(v.id, pickBengali(info.subtitles) != null)
+                    failures = 0
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    if (++failures >= 3) break   // probably rate-limited; try again next time
                 }
+                delay(700)
             }
-            probing.remove(v.id)
         }
     }
+
+    fun setCompact(value: Boolean) = g.settings.setCompact(value)
+    fun audioSize(e: Episode): Long = g.library.audioSize(e)
+    fun downloadsBytes(): Long = g.library.totalBytes()
 
     fun download(v: VideoStub) = g.downloads.start(v, currentPlaylist)
     fun downloadAll(list: List<VideoStub>) = list.forEach { g.downloads.start(it, currentPlaylist) }

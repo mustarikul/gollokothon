@@ -28,6 +28,17 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
+import app.gollokothon.CrashLog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +67,32 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
     val current = episodes.firstOrNull { it.id == ui.id }
 
     LaunchedEffect(openPlayerSignal) { if (openPlayerSignal > 0) showPlayer = true }
+
+    val ctx = LocalContext.current
+    var crash by remember { mutableStateOf(CrashLog.read(ctx)) }
+    crash?.let { report ->
+        AlertDialog(
+            onDismissRequest = { CrashLog.clear(ctx); crash = null },
+            title = { Text("The app crashed last time") },
+            text = {
+                Column {
+                    Text("Tap Copy and send this to get it fixed.", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        report.take(1800),
+                        fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp,
+                        modifier = Modifier.padding(top = 8.dp).verticalScroll(rememberScrollState()),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                        .setPrimaryClip(ClipData.newPlainText("crash", report))
+                }) { Text("Copy") }
+            },
+            dismissButton = { TextButton(onClick = { CrashLog.clear(ctx); crash = null }) { Text("Dismiss") } },
+        )
+    }
 
     fun play(id: String) { vm.play(id); showPlayer = true }
 

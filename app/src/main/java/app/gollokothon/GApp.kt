@@ -5,6 +5,7 @@ import app.gollokothon.data.CaptionIndex
 import app.gollokothon.data.Downloads
 import app.gollokothon.data.Library
 import app.gollokothon.data.NewPipeDownloader
+import app.gollokothon.data.Settings
 import app.gollokothon.data.USER_AGENT
 import app.gollokothon.data.YouTubeRepo
 import coil3.ImageLoader
@@ -26,9 +27,11 @@ class GApp : Application(), SingletonImageLoader.Factory {
     lateinit var library: Library
     lateinit var downloads: Downloads
     lateinit var captionIndex: CaptionIndex
+    lateinit var settings: Settings
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         http = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
@@ -37,11 +40,12 @@ class GApp : Application(), SingletonImageLoader.Factory {
         YouTubeRepo.init(filesDir)
         library = Library(this)
         captionIndex = CaptionIndex(this)
-        downloads = Downloads(library, http, captionIndex)
+        settings = Settings(this)
+        downloads = Downloads(library, http, captionIndex) { settings.compact.value }
         downloads.repairThumbs()
     }
 
-    /** Thumbnails: persistent 300 MB disk cache, browser UA, and retries on 429/5xx. */
+    /** Thumbnails: persistent 150 MB disk cache, browser UA, and retries on 429/5xx. */
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         val client = http.newBuilder().addInterceptor(Interceptor { chain ->
             val req = chain.request().newBuilder().header("User-Agent", USER_AGENT).build()
@@ -60,7 +64,7 @@ class GApp : Application(), SingletonImageLoader.Factory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("images").toOkioPath())
-                    .maxSizeBytes(300L * 1024 * 1024)
+                    .maxSizeBytes(150L * 1024 * 1024)
                     .build()
             }
             .crossfade(true)

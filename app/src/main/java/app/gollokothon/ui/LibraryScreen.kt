@@ -16,6 +16,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import coil3.SingletonImageLoader
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -43,13 +52,21 @@ private const val OTHER = "Other"
 fun LibraryScreen(vm: MainViewModel, onPlay: (String) -> Unit) {
     val episodes by vm.library.collectAsStateWithLifecycle()
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    var showStorage by remember { mutableStateOf(false) }
+    if (showStorage) StorageDialog(vm, episodes.size) { showStorage = false }
     // Grouped by playlist; groups ordered by most recent download.
     val groups = remember(episodes) { episodes.groupBy { it.playlist ?: OTHER }.toList() }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
-        topBar = { LargeTopAppBar(title = { Text("Library") }, scrollBehavior = scroll) },
+        topBar = {
+            LargeTopAppBar(
+                title = { Text("Library") },
+                actions = { IconButton(onClick = { showStorage = true }) { Icon(Icons.Filled.Storage, "Storage") } },
+                scrollBehavior = scroll,
+            )
+        },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (episodes.isEmpty()) {
@@ -85,7 +102,8 @@ fun LibraryScreen(vm: MainViewModel, onPlay: (String) -> Unit) {
                             supportingContent = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (e.hasCaptions) { CcBadge(); Spacer(Modifier.width(8.dp)) }
-                                    Text(fmtTime(e.durationSec * 1000))
+                                    val mb = remember(e.id) { vm.audioSize(e) / 1_000_000 }
+                                    Text("${fmtTime(e.durationSec * 1000)} • $mb MB")
                                 }
                             },
                             trailingContent = {
@@ -97,4 +115,56 @@ fun LibraryScreen(vm: MainViewModel, onPlay: (String) -> Unit) {
             }
         }
     }
+}
+
+private fun mb(bytes: Long) = "%.1f MB".format(bytes / 1_000_000.0)
+
+@Composable
+private fun StorageDialog(vm: MainViewModel, episodeCount: Int, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val loader = remember { SingletonImageLoader.get(ctx) }
+    val compact by vm.compact.collectAsStateWithLifecycle()
+    var downloads by remember { mutableLongStateOf(vm.downloadsBytes()) }
+    var cache by remember { mutableLongStateOf(loader.diskCache?.size ?: 0L) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Storage") },
+        text = {
+            androidx.compose.foundation.layout.Column {
+                Text("Downloaded episodes: ${mb(downloads)}", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    "$episodeCount episodes. This is audio only (plus captions and one small thumbnail each). " +
+                        "No video is ever downloaded.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Image cache: ${mb(cache)}", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                    TextButton(onClick = {
+                        loader.diskCache?.clear(); loader.memoryCache?.clear()
+                        cache = loader.diskCache?.size ?: 0L
+                    }) { Text("Clear") }
+                }
+                Text(
+                    "Audio quality for new downloads",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
+                )
+                Row {
+                    FilterChip(selected = !compact, onClick = { vm.setCompact(false) }, label = { Text("Best") })
+                    Spacer(Modifier.width(8.dp))
+                    FilterChip(selected = compact, onClick = { vm.setCompact(true) }, label = { Text("Compact") })
+                }
+                Text(
+                    if (compact) "Opus around 70 kbps: roughly half the size, still clear for speech."
+                    else "YouTube's highest audio quality, about 128 kbps AAC (roughly 1 MB per minute).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
 }

@@ -39,10 +39,10 @@ object YouTubeRepo {
         Regex("list=([\\w-]+)").find(url)?.groupValues?.get(1) ?: Integer.toHexString(url.hashCode())
 
     fun cachedPlaylists(): List<PlaylistStub>? =
-        read("playlists.json", ListSerializer(PlaylistStub.serializer()))
+        read("playlists.json", ListSerializer(PlaylistStub.serializer()))?.distinctBy { it.url }
 
     fun cachedVideos(playlistUrl: String): List<VideoStub>? =
-        read("videos_${listKey(playlistUrl)}.json", ListSerializer(VideoStub.serializer()))
+        read("videos_${listKey(playlistUrl)}.json", ListSerializer(VideoStub.serializer()))?.distinctBy { it.id }
 
     private fun InfoItem.bestThumb() = thumbnails.maxByOrNull { it.height }?.url
 
@@ -67,6 +67,7 @@ object YouTubeRepo {
         }
         items.filterIsInstance<PlaylistInfoItem>()
             .map { PlaylistStub(it.url, it.name, it.streamCount, it.bestThumb()) }
+            .distinctBy { it.url }
             .also { write("playlists.json", ListSerializer(PlaylistStub.serializer()), it) }
     }
 
@@ -83,6 +84,6 @@ object YouTubeRepo {
         items.filterIsInstance<StreamInfoItem>().map {
             val id = videoId(it.url)
             VideoStub(id, it.url, it.name, it.duration, thumbUrl(id), it.uploaderName ?: "")
-        }.also { write("videos_${listKey(playlistUrl)}.json", ListSerializer(VideoStub.serializer()), it) }
+        }.distinctBy { it.id }.also { write("videos_${listKey(playlistUrl)}.json", ListSerializer(VideoStub.serializer()), it) }
     }
 }
