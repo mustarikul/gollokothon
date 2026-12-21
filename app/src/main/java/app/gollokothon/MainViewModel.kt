@@ -9,12 +9,16 @@ import app.gollokothon.data.Load
 import app.gollokothon.data.PlaylistStub
 import app.gollokothon.data.VideoStub
 import app.gollokothon.data.YouTubeRepo
-import app.gollokothon.data.pickBengali
 import app.gollokothon.player.PlayerController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
+import app.gollokothon.data.CaptionProbe
+import app.gollokothon.data.friendlyError
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,8 +26,6 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.stream.StreamInfo
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val g = app as GApp
@@ -63,7 +65,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { YouTubeRepo.playlists() }.fold(
                 { _playlists.value = Load.Ok(it); backfill(it) },
                 {
-                    if (cached == null) _playlists.value = Load.Err(it.message ?: it.javaClass.simpleName)
+                    if (cached == null) _playlists.value = Load.Err(friendlyError(it))
                     else backfill(cached)
                 },
             )
@@ -82,7 +84,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     probePlaylist(it)
                 },
                 {
-                    if (cached == null) _videos.value = Load.Err(it.message ?: it.javaClass.simpleName)
+                    if (cached == null) _videos.value = Load.Err(friendlyError(it))
                     else probePlaylist(cached)
                 },
             )
@@ -102,27 +104,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Finds out which videos have Bengali captions so the list can show a CC badge before downloading.
-     * One lookup at a time, with a pause between, and paused while downloads run: each lookup is a
-     * heavy YouTube request, and doing many at once is slow, memory-hungry and can get us rate-limited.
-     * Results are remembered, so each video is only ever checked once.
+     * Uses a light watch-page check, three at a time. Every result (yes or no) is stored permanently,
+     * so a video is only ever checked once; inconclusive results aren't stored and are retried later.
      */
     private fun probePlaylist(list: List<VideoStub>) {
         probeJob?.cancel()
         probeJob = viewModelScope.launch(Dispatchers.IO) {
-            var failures = 0
-            for (v in list) {
-                if (g.captionIndex.has(v.id)) continue
-                while (g.downloads.busy()) delay(3000)
-                try {
-                    val info = StreamInfo.getInfo(ServiceList.YouTube, v.url)
-                    g.captionIndex.set(v.id, pickBengali(info.subtitles) != null)
-                    failures = 0
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    if (++failures >= 3) break   // probably rate-limited; try again next time
+            val todo = list.filter { !g.captionIndex.has(it.id) }
+            if (todo.isEmpty()) return@launch
+            val gate = Semaphore(3)
+            val unsure = AtomicInteger(0)
+            coroutineScope {
+                for (v in todo) launch {
+                    gate.withPermit {
+                        if (unsure.get() >= 4) return@withPermit   // looks blocked; stop hammering
+                        val result = runCatching { CaptionProbe.check(g.http, v.id) }.getOrNull()
+                        if (result == null) unsure.incrementAndGet() else g.captionIndex.set(v.id, result)
+                    }
                 }
-                delay(700)
             }
         }
     }

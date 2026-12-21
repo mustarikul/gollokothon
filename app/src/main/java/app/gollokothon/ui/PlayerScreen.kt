@@ -2,7 +2,12 @@
 
 package app.gollokothon.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,6 +87,22 @@ fun PlayerScreen(vm: MainViewModel, onClose: () -> Unit) {
                         ep?.channel ?: "", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                     )
+                }
+                if (ep != null) {
+                    val ctx = LocalContext.current
+                    IconButton(onClick = {
+                        // Open the same video in the official YouTube app at the current position.
+                        vm.player.pause()
+                        val uri = Uri.parse("https://www.youtube.com/watch?v=${ep.id}&t=${pos / 1000}s")
+                        try {
+                            ctx.startActivity(
+                                Intent(Intent.ACTION_VIEW, uri).setPackage("com.google.android.youtube")
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        } catch (e: ActivityNotFoundException) {
+                            ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }) { Icon(Icons.AutoMirrored.Filled.OpenInNew, "Open in YouTube") }
                 }
             }
 

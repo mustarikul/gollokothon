@@ -56,7 +56,7 @@ fun BrowseScreen(vm: MainViewModel, onOpen: (PlaylistStub) -> Unit) {
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
-        topBar = { LargeTopAppBar(title = { Text("গল্পকথন") }, scrollBehavior = scroll) },
+        topBar = { LargeTopAppBar(title = { Text("Golpokothon by Kollol") }, scrollBehavior = scroll) },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (val s = state) {

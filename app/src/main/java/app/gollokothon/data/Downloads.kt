@@ -22,6 +22,7 @@ import java.io.File
 import kotlin.math.abs
 
 private const val ANDROID_UA = "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip"
+private const val VR_UA = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
 private const val IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 
 /** Downloads audio + Bengali captions + thumbnail. Two at a time, the rest queue. */
@@ -54,7 +55,7 @@ class Downloads(
                     throw e
                 } catch (e: Throwable) {
                     lib.dir(v.id).deleteRecursively()
-                    set(v.id, DlState(null, "Failed", e.message ?: e.javaClass.simpleName))
+                    set(v.id, DlState(null, "Failed", friendlyError(e)))
                 }
             }
         }
@@ -73,20 +74,7 @@ class Downloads(
         set(v.id, DlState(null, "Fetching info"))
         val info = StreamInfo.getInfo(ServiceList.YouTube, v.url)
 
-        // Best few audio streams; different ones come from different YouTube clients, so if one
-        // gets a 403 we simply try the next.
-        val usable = info.audioStreams
-            .filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
-        val best = usable
-            .sortedWith(compareByDescending<AudioStream> { it.format == MediaFormat.M4A }.thenByDescending { it.averageBitrate })
-        val candidates = (
-            if (compact()) {
-                // Compact: Opus stream closest to ~70 kbps (still clear for speech), best as fallback.
-                val opus = usable.filter { it.format == MediaFormat.WEBMA_OPUS && it.averageBitrate > 0 }
-                    .sortedBy { abs(it.averageBitrate - 70) }
-                opus + best.filter { it !in opus }
-            } else best
-            ).take(5)
+        val candidates = pickCandidates(info)
         if (candidates.isEmpty()) error("No downloadable audio stream found")
 
         set(v.id, DlState(null, "Captions"))
@@ -99,16 +87,26 @@ class Downloads(
         val part = File(dir, "audio.part")
         var chosen: AudioStream? = null
         var lastError: Throwable? = null
-        for ((i, a) in candidates.withIndex()) {
-            try {
-                fetchAudio(a, part) { set(v.id, DlState(it, if (i == 0) "Downloading audio" else "Downloading audio (try ${i + 1})")) }
-                chosen = a
-                break
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                lastError = e
-                part.delete()
+        var attempt = 0
+        search@ for (round in 0..1) {
+            // Round 2 asks YouTube for fresh stream links: the first set may have come from a client
+            // that is currently being refused.
+            val streams = if (round == 0) candidates else
+                runCatching { pickCandidates(StreamInfo.getInfo(ServiceList.YouTube, v.url)) }.getOrDefault(emptyList())
+            for (a in streams) for (viaHeader in listOf(false, true)) {
+                attempt++
+                try {
+                    fetchAudio(a, part, viaHeader) {
+                        set(v.id, DlState(it, if (attempt == 1) "Downloading audio" else "Downloading audio (try $attempt)"))
+                    }
+                    chosen = a
+                    break@search
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    lastError = e
+                    part.delete()
+                }
             }
         }
         val audio = chosen ?: throw (lastError ?: IllegalStateException("Audio download failed"))
@@ -133,6 +131,32 @@ class Downloads(
             ),
             cues,
         )
+    }
+
+    private fun clientOf(url: String) = Regex("[?&]c=([A-Z0-9_]+)").find(url)?.groupValues?.get(1) ?: "?"
+
+    /** Clients that currently get through most reliably first; WEB-style links often need a PO token. */
+    private fun clientRank(url: String) = when (clientOf(url)) {
+        "ANDROID_VR" -> 0
+        "ANDROID" -> 1
+        "IOS" -> 2
+        else -> 3
+    }
+
+    private fun pickCandidates(info: StreamInfo): List<AudioStream> {
+        val usable = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+        val best = usable.sortedWith(
+            compareBy<AudioStream> { clientRank(it.content) }
+                .thenByDescending { it.format == MediaFormat.M4A }
+                .thenByDescending { it.averageBitrate }
+        )
+        val ordered = if (compact()) {
+            // Compact: Opus stream closest to ~70 kbps (still clear for speech), best as fallback.
+            val opus = usable.filter { it.format == MediaFormat.WEBMA_OPUS && it.averageBitrate > 0 }
+                .sortedWith(compareBy<AudioStream> { abs(it.averageBitrate - 70) }.thenBy { clientRank(it.content) })
+            opus + best.filter { it !in opus }
+        } else best
+        return ordered.take(6)
     }
 
     private fun get(url: String, ua: String = USER_AGENT): ByteArray =
@@ -164,6 +188,7 @@ class Downloads(
 
     private fun userAgentFor(url: String): String =
         when (Regex("[?&]c=([A-Z0-9_]+)").find(url)?.groupValues?.get(1)) {
+            "ANDROID_VR" -> VR_UA
             "ANDROID" -> ANDROID_UA
             "IOS" -> IOS_UA
             else -> USER_AGENT
@@ -174,7 +199,7 @@ class Downloads(
      * client that minted the URL. So: ~9.5 MB chunks via the `range` URL parameter (what NewPipe does),
      * with the matching client User-Agent.
      */
-    private fun fetchAudio(stream: AudioStream, out: File, onProgress: (Float) -> Unit) {
+    private fun fetchAudio(stream: AudioStream, out: File, viaHeader: Boolean, onProgress: (Float) -> Unit) {
         val base = stream.content
         val ua = userAgentFor(base)
         val total = stream.itagItem?.contentLength?.takeIf { it > 0 } ?: -1L
@@ -187,15 +212,17 @@ class Downloads(
                 val end = if (total > 0) minOf(pos + chunk - 1, total - 1) else pos + chunk - 1
                 val wanted = end - pos + 1
                 val sep = if (base.contains('?')) "&" else "?"
+                // Two ways to ask for a byte range; some links only accept one of them.
                 val req = Request.Builder()
-                    .url("$base${sep}range=$pos-$end&rn=${++n}")
+                    .url(if (viaHeader) base else "$base${sep}range=$pos-$end&rn=${++n}")
                     .header("User-Agent", ua)
+                    .apply { if (viaHeader) header("Range", "bytes=$pos-$end") }
                     .build()
                 var read = 0L
                 var finished = false
                 http.newCall(req).execute().use { r ->
                     if (r.code == 416 && pos > 0) { finished = true; return@use }
-                    if (!r.isSuccessful) error("Audio HTTP ${r.code}")
+                    if (!r.isSuccessful) error("Audio HTTP ${r.code} (${clientOf(base)})")
                     r.body.byteStream().use { ins ->
                         while (true) {
                             val k = ins.read(buf)

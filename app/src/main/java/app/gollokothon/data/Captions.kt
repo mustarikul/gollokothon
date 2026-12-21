@@ -27,3 +27,50 @@ class CaptionIndex(ctx: Context) {
         _map.update { it + (id to value) }
     }
 }
+
+/** Turns scary extractor errors into something actionable. */
+fun friendlyError(e: Throwable): String {
+    val msg = e.message ?: e.javaClass.simpleName
+    val blocked = e.javaClass.simpleName.let { it.contains("NotBot", true) || it.contains("ReCaptcha", true) } ||
+        msg.contains("blocked", true) || msg.contains("not a bot", true) ||
+        msg.contains("sign in", true) || msg.contains("429")
+    return if (blocked)
+        "YouTube is blocking this connection (common on VPNs). Exclude this app from the VPN " +
+            "(Proton: Settings > Split tunneling) or switch server, then retry."
+    else msg
+}
+
+/**
+ * Lightweight "does this video have Bengali captions?" check. Reads just the start of the public watch
+ * page (the caption track list sits in the embedded player data) and stops as soon as it has it,
+ * instead of the full stream extraction, which is several times slower and heavier.
+ * Returns true/false when sure, or null when it couldn't tell (blocked, consent page, offline).
+ */
+object CaptionProbe {
+    fun check(http: okhttp3.OkHttpClient, id: String): Boolean? {
+        val req = okhttp3.Request.Builder()
+            .url("https://www.youtube.com/watch?v=$id&hl=en")
+            .header("User-Agent", USER_AGENT)
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Cookie", "SOCS=CAI; CONSENT=YES+1")
+            .build()
+        http.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) return null
+            val sb = StringBuilder()
+            val buf = ByteArray(32 * 1024)
+            val stream = r.body.byteStream()
+            var found = false
+            while (sb.length < 3_000_000) {
+                val n = stream.read(buf)
+                if (n < 0) break
+                sb.append(String(buf, 0, n, Charsets.UTF_8))
+                if (sb.indexOf("\"videoDetails\"", maxOf(0, sb.length - n - 20)) >= 0) { found = true; break }
+            }
+            if (!found) return null
+            val i = sb.indexOf("\"captionTracks\":[")
+            if (i < 0) return false
+            val end = sb.indexOf("]", i).let { if (it > i) it else minOf(sb.length, i + 6000) }
+            return Regex("\"languageCode\":\"bn").containsMatchIn(sb.substring(i, end))
+        }
+    }
+}

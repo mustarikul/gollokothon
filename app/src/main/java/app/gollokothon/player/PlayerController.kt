@@ -114,6 +114,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         if (mc != null) go() else pending = go
     }
 
+    fun pause() { mc?.pause() }
     fun toggle() { mc?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun seekTo(ms: Long) { mc?.seekTo(ms); _pos.value = ms }
     fun skip(deltaMs: Long) { mc?.let { seekTo((it.currentPosition + deltaMs).coerceAtLeast(0)) } }
