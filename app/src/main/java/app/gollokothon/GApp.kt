@@ -1,6 +1,7 @@
 package app.gollokothon
 
 import android.app.Application
+import app.gollokothon.data.BundledCaptions
 import app.gollokothon.data.CaptionIndex
 import app.gollokothon.data.Downloads
 import app.gollokothon.data.Library
@@ -28,6 +29,7 @@ class GApp : Application(), SingletonImageLoader.Factory {
     lateinit var downloads: Downloads
     lateinit var captionIndex: CaptionIndex
     lateinit var settings: Settings
+    lateinit var bundled: BundledCaptions
 
     override fun onCreate() {
         super.onCreate()
@@ -41,8 +43,10 @@ class GApp : Application(), SingletonImageLoader.Factory {
         library = Library(this)
         captionIndex = CaptionIndex(this)
         settings = Settings(this)
-        downloads = Downloads(library, http, captionIndex) { settings.compact.value }
+        bundled = BundledCaptions(this)
+        downloads = Downloads(library, http, captionIndex, bundled) { settings.compact.value }
         downloads.repairThumbs()
+        downloads.applyBundled()
     }
 
     /** Thumbnails: persistent 150 MB disk cache, browser UA, and retries on 429/5xx. */

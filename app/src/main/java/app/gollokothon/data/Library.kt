@@ -56,6 +56,14 @@ class Library(ctx: Context) {
         _episodes.value = scan()
     }
 
+    /** Attach (or replace) captions on an episode that's already downloaded. */
+    fun setCaptions(e: Episode, cues: List<Cue>, lang: String) {
+        if (!has(e.id)) return
+        File(dir(e.id), "captions.json").writeText(json.encodeToString(ListSerializer(Cue.serializer()), cues))
+        writeMeta(e.copy(hasCaptions = true, captionLang = lang))
+        _episodes.value = scan()
+    }
+
     fun delete(id: String) {
         dir(id).deleteRecursively()
         _episodes.value = scan()

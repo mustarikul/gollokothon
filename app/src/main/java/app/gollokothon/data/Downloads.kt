@@ -30,6 +30,7 @@ class Downloads(
     private val lib: Library,
     private val http: OkHttpClient,
     private val cc: CaptionIndex,
+    private val bundled: BundledCaptions,
     private val compact: () -> Boolean,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -61,6 +62,16 @@ class Downloads(
         }
     }
 
+    /** Episodes downloaded without captions get the bundled ones as soon as the app ships them. */
+    fun applyBundled() {
+        scope.launch {
+            lib.episodes.value.filter { !it.hasCaptions && bundled.has(it.id) }.forEach { e ->
+                val cues = bundled.load(e.id) ?: return@forEach
+                runCatching { lib.setCaptions(e, cues, BundledCaptions.LANG) }
+            }
+        }
+    }
+
     /** Older downloads may have no saved thumbnail; fetch one so the library never shows blanks. */
     fun repairThumbs() {
         scope.launch {
@@ -78,8 +89,12 @@ class Downloads(
         if (candidates.isEmpty()) error("No downloadable audio stream found")
 
         set(v.id, DlState(null, "Captions"))
-        val (cues, lang) = runCatching { fetchCues(info) }.getOrDefault(emptyList<Cue>() to null)
+        var (cues, lang) = runCatching { fetchCues(info) }.getOrDefault(emptyList<Cue>() to null)
         cc.set(v.id, cues.isNotEmpty())
+        if (cues.isEmpty()) {
+            // YouTube has no Bengali captions (often it guessed Hindi): use the ones shipped with the app.
+            bundled.load(v.id)?.let { cues = it; lang = BundledCaptions.LANG }
+        }
 
         val dir = lib.dir(v.id).apply { mkdirs() }
         val gotThumb = saveThumb(v.id, lib.thumbFile(v.id), info.thumbnails.sortedByDescending { it.height }.map { it.url })
