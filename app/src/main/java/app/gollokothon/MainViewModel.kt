@@ -229,6 +229,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun savedPosition(id: String): Long = player.saved(id)
+
     fun hasBundled(id: String) = g.bundled.has(id)
 
     fun setCompact(value: Boolean) = g.settings.setCompact(value)

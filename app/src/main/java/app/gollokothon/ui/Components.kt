@@ -4,6 +4,24 @@ package app.gollokothon.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.material.icons.rounded.DoubleArrow
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonColors
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -66,7 +84,7 @@ fun DownloadButton(
         downloaded -> FilledTonalIconButton(onClick = onPlay) {
             Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
         }
-        state?.error != null -> IconButton(onClick = onDownload) {
+        state?.error != null -> FilledTonalIconButton(onClick = onDownload) {
             Icon(Icons.Filled.Refresh, contentDescription = "Retry", tint = MaterialTheme.colorScheme.error)
         }
         state != null -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
@@ -74,7 +92,7 @@ fun DownloadButton(
             if (p == null) CircularWavyProgressIndicator(Modifier.size(36.dp))
             else CircularWavyProgressIndicator(progress = { p }, modifier = Modifier.size(36.dp))
         }
-        else -> IconButton(onClick = onDownload) {
+        else -> FilledTonalIconButton(onClick = onDownload) {
             Icon(Icons.Filled.Download, contentDescription = "Download")
         }
     }
@@ -146,4 +164,66 @@ fun ExpressivePullToRefresh(
         },
         content = { content() },
     )
+}
+
+
+/** Small rounded label, e.g. a file size (Podium's download-size pill). */
+@Composable
+fun SizePill(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        modifier = modifier,
+    ) { Text(text, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
+}
+
+/** Section title: accent colour, emphasized, with a double chevron (ported from Podium's Section). */
+@Composable
+fun SectionTitle(title: String, modifier: Modifier = Modifier, badge: (@Composable () -> Unit)? = null) {
+    Row(modifier.padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (badge != null) { badge(); Spacer(Modifier.width(8.dp)) }
+        Text(title, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMediumEmphasized)
+        Spacer(Modifier.width(8.dp))
+        Icon(Icons.Rounded.DoubleArrow, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** Fills the left [state] fraction with the "left" content and the rest with the "right" one (Podium). */
+@Composable
+fun StateDisplayingComponent(state: Float, minimumState: Float = 0f, content: @Composable (left: Boolean) -> Unit) {
+    val shown = if (state == 0f || state.isNaN()) 0f else state.coerceAtLeast(minimumState)
+    val leftHalf = GenericShape { size, _ -> addRect(Rect(0f, 0f, size.width * shown, size.height)) }
+    val rightHalf = GenericShape { size, _ -> addRect(Rect(size.width * shown, 0f, size.width, size.height)) }
+    Box {
+        Box(Modifier.clip(leftHalf)) { content(true) }
+        Box(Modifier.clip(rightHalf)) { content(false) }
+    }
+}
+
+/** The split play button: the listened part is drawn in the "checked" colours. */
+@Composable
+fun StateDisplayingToggleButton(
+    state: Float,
+    minimumState: Float = 0f,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    colors: ToggleButtonColors = ToggleButtonDefaults.toggleButtonColors(),
+    content: @Composable RowScope.() -> Unit,
+) {
+    val leftColor = ToggleButtonDefaults.toggleButtonColors(
+        containerColor = colors.checkedContainerColor, contentColor = colors.checkedContentColor,
+        checkedContainerColor = colors.checkedContainerColor, checkedContentColor = colors.checkedContentColor,
+    )
+    val rightColor = ToggleButtonDefaults.toggleButtonColors(
+        containerColor = colors.containerColor, contentColor = colors.contentColor,
+        checkedContainerColor = colors.containerColor, checkedContentColor = colors.contentColor,
+    )
+    StateDisplayingComponent(state, minimumState) { left ->
+        ToggleButton(
+            checked = checked, onCheckedChange = onCheckedChange, modifier = modifier,
+            colors = if (left) leftColor else rightColor, content = content,
+        )
+    }
 }

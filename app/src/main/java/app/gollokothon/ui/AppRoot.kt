@@ -20,6 +20,23 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -117,7 +134,7 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
             bottomBar = {
                 Column {
                     if (current != null) MiniPlayer(
-                        title = current.title, thumb = vm.thumb(current), playing = ui.playing,
+                        vm = vm, title = current.title, subtitle = current.playlist ?: current.channel, thumb = vm.thumb(current), playing = ui.playing,
                         onToggle = vm.player::toggle, onOpen = { showPlayer = true },
                     )
                     NavigationBar {
@@ -138,7 +155,7 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
             Box(Modifier.padding(bottom = pad.calculateBottomPadding())) {
                 val pl = nav.playlist
                 when {
-                    pl == null -> HomeScreen(vm, channel) { navs[channel] = Nav(playlist = it) }
+                    pl == null -> HomeScreen(vm, channel, onPlay = ::play) { navs[channel] = Nav(playlist = it) }
                     nav.story == null -> PlaylistScreen(
                         vm, pl, onBack = { navs[channel] = Nav() },
                         onOpenStory = { navs[channel] = nav.copy(story = it) }, onPlay = ::play,
@@ -158,18 +175,51 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
     }
 }
 
+/** Floating pill player, as in Podium: round artwork, title, wavy progress and a tonal play/pause toggle. */
 @Composable
-private fun MiniPlayer(title: String, thumb: Any?, playing: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Thumb(thumb, Modifier.size(44.dp), 10.dp)
-            Text(
-                title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-            )
-            IconButton(onClick = onToggle) {
-                Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play")
+private fun MiniPlayer(vm: MainViewModel, title: String, subtitle: String, thumb: Any?, playing: Boolean, onToggle: () -> Unit, onOpen: () -> Unit) {
+    val pos by vm.player.position.collectAsStateWithLifecycle()
+    val ui by vm.player.ui.collectAsStateWithLifecycle()
+    val frac = if (ui.durationMs > 0) (pos.toFloat() / ui.durationMs).coerceIn(0f, 1f) else 0f
+    ElevatedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .height(70.dp)
+            .border(1.dp, MaterialTheme.colorScheme.primary, CircleShape),
+        shape = CircleShape,
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+        ),
+        onClick = onOpen,
+    ) {
+        Row(Modifier.padding(8.dp).fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            AnimatedContent(ui.buffering, label = "art") { loading ->
+                if (loading) ContainedLoadingIndicator(Modifier.size(54.dp))
+                else Thumb(thumb, Modifier.size(54.dp).clip(CircleShape), 27.dp)
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                )
+                Text(
+                    subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Spacer(Modifier.height(4.dp))
+                LinearWavyProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.secondary,
+                    progress = { frac },
+                    amplitude = { if (playing) 1f else 0f },
+                )
+            }
+            Spacer(Modifier.width(16.dp))
+            FilledTonalIconToggleButton(checked = playing, onCheckedChange = { onToggle() }) {
+                Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play")
             }
         }
     }

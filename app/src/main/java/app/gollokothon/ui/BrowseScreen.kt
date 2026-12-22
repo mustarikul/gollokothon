@@ -32,7 +32,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.Badge
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -64,27 +75,39 @@ private fun rowEnv(vm: MainViewModel): RowEnv {
     val downloads by vm.downloads.collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
     val captions by vm.captions.collectAsStateWithLifecycle()
-    return RowEnv(downloads, remember(library) { library.associateBy { it.id } }, captions)
+    val pui by vm.player.ui.collectAsStateWithLifecycle()
+    return RowEnv(downloads, remember(library) { library.associateBy { it.id } }, captions, pui.id, pui.playing)
 }
 
-/** Layer 1: a channel's playlists (writers / topics / series). */
+/** Layer 1: a channel's playlists (writers / topics / series), plus what you were in the middle of. */
 @Composable
-fun HomeScreen(vm: MainViewModel, channel: Channel, onOpen: (PlaylistStub) -> Unit) {
+fun HomeScreen(vm: MainViewModel, channel: Channel, onPlay: (String) -> Unit, onOpen: (PlaylistStub) -> Unit) {
     LaunchedEffect(channel) { vm.ensurePlaylists(channel) }
     val state by vm.playlists(channel).collectAsStateWithLifecycle()
     val refreshing by vm.playlistsRefreshing(channel).collectAsStateWithLifecycle()
+    val library by vm.library.collectAsStateWithLifecycle()
+    val env = rowEnv(vm)
     var showStorage by remember { mutableStateOf(false) }
     if (showStorage) StorageDialog(vm) { showStorage = false }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
         topBar = {
-            LargeTopAppBar(
-                title = { Text(channel.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                actions = { IconButton(onClick = { showStorage = true }) { Icon(Icons.Filled.Storage, "Storage") } },
+            CenterAlignedTopAppBar(
                 scrollBehavior = scroll,
+                title = { Text(channel.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                actions = {
+                    FilledIconButton(
+                        shapes = IconButtonDefaults.shapes(),
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        onClick = { showStorage = true },
+                    ) { Icon(Icons.Rounded.Storage, "Storage") }
+                },
             )
         },
     ) { pad ->
@@ -95,30 +118,56 @@ fun HomeScreen(vm: MainViewModel, channel: Channel, onOpen: (PlaylistStub) -> Un
         ) {
             when (val s = state) {
                 Load.Loading -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    LoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
+                    ContainedContainedLoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
                 }
                 is Load.Err -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     ErrorBox(s.message) { vm.refreshPlaylists(channel) }
                 }
-                is Load.Ok -> LazyVerticalGrid(
-                    columns = GridCells.Adaptive(160.dp),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(s.value, key = { it.url }) { p ->
-                        Column(Modifier.clickable { onOpen(p) }) {
-                            Thumb(p.thumb, Modifier.fillMaxWidth().aspectRatio(16f / 9f), corner = 28.dp)
-                            Text(
-                                p.name, style = MaterialTheme.typography.titleSmall,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(top = 8.dp),
-                            )
-                            if (p.count > 0) Text(
-                                "${p.count} videos", style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                is Load.Ok -> {
+                    val urls = remember(s.value) { s.value.map { it.url }.toSet() }
+                    // Episodes of this channel that are part-way through (resume position saved).
+                    val inProgress = remember(library, urls, env.playingId) {
+                        library.filter { it.playlistUrl in urls && usableSaved(vm.savedPosition(it.id), it.durationSec) > 0 }
+                            .sortedByDescending { it.id == env.playingId }
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(150.dp),
+                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 16.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        if (inProgress.isNotEmpty()) item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
+                            Column {
+                                SectionTitle(
+                                    "Continue listening",
+                                    badge = { Badge { Text(inProgress.size.toString()) } },
+                                )
+                                val shown = inProgress.take(3)
+                                Column(
+                                    Modifier.padding(horizontal = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                                ) {
+                                    shown.forEachIndexed { i, ep -> ContinueRow(vm, env, ep, onPlay, i, shown.size) }
+                                }
+                            }
+                        }
+                        item(key = "playlists", span = { GridItemSpan(maxLineSpan) }) {
+                            SectionTitle(if (channel == Channel.LONG) "Writers & series" else "Playlists")
+                        }
+                        items(s.value, key = { it.url }) { p ->
+                            Column(
+                                Modifier.clip(RoundedCornerShape(16.dp)).clickable { onOpen(p) }.padding(8.dp)
+                            ) {
+                                Thumb(p.thumb, Modifier.fillMaxWidth().aspectRatio(16f / 9f), corner = 16.dp)
+                                Text(
+                                    p.name, style = MaterialTheme.typography.titleSmallEmphasized,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                )
+                                if (p.count > 0) Text(
+                                    "${p.count} videos", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }
@@ -169,13 +218,19 @@ fun PlaylistScreen(
         ) {
             when (val s = state) {
                 Load.Loading -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    LoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
+                    ContainedLoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
                 }
                 is Load.Err -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     ErrorBox(s.message) { vm.openPlaylist(playlist) }
                 }
-                is Load.Ok -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(items, key = { it.key }) { item -> StoryRow(vm, env, item, playlist, onOpenStory, onPlay) }
+                is Load.Ok -> LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                ) {
+                    itemsIndexed(items, key = { _, it -> it.key }) { i, item ->
+                        StoryRow(vm, env, item, playlist, onOpenStory, onPlay, i, items.size)
+                    }
                 }
             }
         }
@@ -185,30 +240,32 @@ fun PlaylistScreen(
 @Composable
 private fun StoryRow(
     vm: MainViewModel, env: RowEnv, item: StoryItem, playlist: PlaylistStub,
-    onOpenStory: (String) -> Unit, onPlay: (String) -> Unit,
+    onOpenStory: (String) -> Unit, onPlay: (String) -> Unit, index: Int, count: Int,
 ) {
     when (item) {
-        is Single -> EpisodeRow(vm, env, item.video, item.title, item.partTag, playlist, onPlay)
+        is Single -> EpisodeRow(vm, env, item.video, item.title, item.partTag, playlist, onPlay, index, count)
         is Series -> {
             val have = item.parts.count { it.video.id in env.library }
             val totalMin = item.parts.sumOf { it.video.durationSec } / 60
-            ListItem(
-                modifier = Modifier.clickable { onOpenStory(item.key) },
-                leadingContent = { Thumb(item.parts.first().video.thumb, Modifier.size(width = 96.dp, height = 54.dp), 12.dp) },
-                headlineContent = { Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                supportingContent = {
-                    val total = item.parts.maxOf { it.total ?: 0 }.coerceAtLeast(item.parts.size)
-                    val partsText = if (total > item.parts.size) "${item.parts.size} of $total parts" else "${item.parts.size} parts"
-                    Text(
-                        buildString {
-                            append(partsText).append(" • ").append(totalMin).append(" min")
-                            if (have > 0) append(" • ").append(have).append(" downloaded")
-                        },
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    )
-                },
+            val total = item.parts.maxOf { it.total ?: 0 }.coerceAtLeast(item.parts.size)
+            val partsText = if (total > item.parts.size) "${item.parts.size} of $total parts" else "${item.parts.size} parts"
+            SegmentedListItem(
+                modifier = if (count == 1) Modifier.clip(RoundedCornerShape(16.dp)) else Modifier,
+                onClick = { onOpenStory(item.key) },
+                shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+                colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                overlineContent = { Text("$partsText \u2022 $totalMin min") },
+                supportingContent = if (have > 0) ({ Text("$have downloaded") }) else null,
                 trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
-            )
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        item.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMediumEmphasized, modifier = Modifier.weight(1f),
+                    )
+                    Thumb(item.parts.first().video.thumb, Modifier.size(48.dp), 16.dp)
+                }
+            }
         }
     }
 }
@@ -255,9 +312,14 @@ fun StoryScreen(
             onRefresh = { vm.refreshPlaylist(playlist) },
             modifier = Modifier.padding(pad).fillMaxSize(),
         ) {
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(series?.parts ?: emptyList(), key = { it.video.id }) { part ->
-                    EpisodeRow(vm, env, part.video, part.label, null, playlist, onPlay)
+            val parts = series?.parts ?: emptyList()
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+            ) {
+                itemsIndexed(parts, key = { _, it -> it.video.id }) { i, part ->
+                    EpisodeRow(vm, env, part.video, part.label, null, playlist, onPlay, i, parts.size)
                 }
             }
         }

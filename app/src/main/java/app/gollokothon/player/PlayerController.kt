@@ -114,6 +114,8 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         if (mc != null) go() else pending = go
     }
 
+    /** Last saved resume position for an episode, in ms (0 if never played). */
+    fun saved(id: String): Long = prefs.getLong(id, 0L)
     fun pause() { mc?.pause() }
     fun toggle() { mc?.let { if (it.isPlaying) it.pause() else it.play() } }
     fun seekTo(ms: Long) { mc?.seekTo(ms); _pos.value = ms }
