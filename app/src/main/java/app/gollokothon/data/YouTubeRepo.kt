@@ -15,14 +15,17 @@ import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import java.io.File
 
+/**
+ * Everything the app shows is cached on disk and only replaced when the user refreshes AND YouTube
+ * returns something different. `cachedX` reads the cache, `fetchX` goes to the network (never writes),
+ * `saveX` writes. The caller decides whether the fetched data is actually new.
+ */
 object YouTubeRepo {
-    const val CHANNEL_URL = "https://www.youtube.com/@kollol2.0"
     private const val MAX_PAGES = 15
     private val service get() = ServiceList.YouTube
     private val json = Json { ignoreUnknownKeys = true }
     private var cacheDir: File? = null
 
-    /** Browse results are cached as JSON so playlists open instantly and work offline. */
     fun init(dir: File) { cacheDir = File(dir, "browse-cache").also { it.mkdirs() } }
 
     private fun <T> read(name: String, s: KSerializer<T>): T? {
@@ -38,11 +41,21 @@ object YouTubeRepo {
     private fun listKey(url: String) =
         Regex("list=([\\w-]+)").find(url)?.groupValues?.get(1) ?: Integer.toHexString(url.hashCode())
 
-    fun cachedPlaylists(): List<PlaylistStub>? =
-        read("playlists.json", ListSerializer(PlaylistStub.serializer()))?.distinctBy { it.url }
+    // The first channel's cache kept its original file name, so existing installs keep their cache.
+    private fun playlistsFile(ch: Channel) = if (ch == Channel.SHORT) "playlists.json" else "playlists_${ch.id}.json"
+    private fun videosFile(url: String) = "videos_${listKey(url)}.json"
+
+    fun cachedPlaylists(ch: Channel): List<PlaylistStub>? =
+        read(playlistsFile(ch), ListSerializer(PlaylistStub.serializer()))?.distinctBy { it.url }
+
+    fun savePlaylists(ch: Channel, list: List<PlaylistStub>) =
+        write(playlistsFile(ch), ListSerializer(PlaylistStub.serializer()), list)
 
     fun cachedVideos(playlistUrl: String): List<VideoStub>? =
-        read("videos_${listKey(playlistUrl)}.json", ListSerializer(VideoStub.serializer()))?.distinctBy { it.id }
+        read(videosFile(playlistUrl), ListSerializer(VideoStub.serializer()))?.distinctBy { it.id }
+
+    fun saveVideos(playlistUrl: String, list: List<VideoStub>) =
+        write(videosFile(playlistUrl), ListSerializer(VideoStub.serializer()), list)
 
     private fun InfoItem.bestThumb() = thumbnails.maxByOrNull { it.height }?.url
 
@@ -52,8 +65,8 @@ object YouTubeRepo {
     /** Small, always-16:9, always-present YouTube thumbnail. */
     fun thumbUrl(id: String) = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
 
-    suspend fun playlists(): List<PlaylistStub> = withContext(Dispatchers.IO) {
-        val channel = ChannelInfo.getInfo(service, CHANNEL_URL)
+    suspend fun fetchPlaylists(ch: Channel): List<PlaylistStub> = withContext(Dispatchers.IO) {
+        val channel = ChannelInfo.getInfo(service, ch.url)
         val tab = channel.tabs.firstOrNull { ChannelTabs.PLAYLISTS in it.contentFilters }
             ?: error("Channel has no Playlists tab")
         val first = ChannelTabInfo.getInfo(service, tab)
@@ -68,10 +81,9 @@ object YouTubeRepo {
         items.filterIsInstance<PlaylistInfoItem>()
             .map { PlaylistStub(it.url, it.name, it.streamCount, it.bestThumb()) }
             .distinctBy { it.url }
-            .also { write("playlists.json", ListSerializer(PlaylistStub.serializer()), it) }
     }
 
-    suspend fun videos(playlistUrl: String): List<VideoStub> = withContext(Dispatchers.IO) {
+    suspend fun fetchVideos(playlistUrl: String): List<VideoStub> = withContext(Dispatchers.IO) {
         val first = PlaylistInfo.getInfo(service, playlistUrl)
         val items = first.relatedItems.toMutableList()
         var next = first.nextPage
@@ -84,6 +96,6 @@ object YouTubeRepo {
         items.filterIsInstance<StreamInfoItem>().map {
             val id = videoId(it.url)
             VideoStub(id, it.url, it.name, it.duration, thumbUrl(id), it.uploaderName ?: "")
-        }.distinctBy { it.id }.also { write("videos_${listKey(playlistUrl)}.json", ListSerializer(VideoStub.serializer()), it) }
+        }.distinctBy { it.id }
     }
 }

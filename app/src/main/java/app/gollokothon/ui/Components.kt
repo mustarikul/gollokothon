@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
 package app.gollokothon.ui
 
@@ -15,6 +15,18 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
@@ -69,7 +81,7 @@ fun DownloadButton(
 }
 
 @Composable
-fun CcBadge(modifier: Modifier = Modifier) {
+fun CcBadge(label: String = "CC", modifier: Modifier = Modifier) {
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -77,7 +89,7 @@ fun CcBadge(modifier: Modifier = Modifier) {
         modifier = modifier,
     ) {
         Text(
-            "CC", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+            label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
@@ -87,4 +99,51 @@ fun fmtTime(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)
     val h = total / 3600; val m = (total % 3600) / 60; val s = total % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+fun fmtSize(bytes: Long): String = when {
+    bytes >= 1_000_000_000 -> "%.1f GB".format(bytes / 1_000_000_000.0)
+    bytes >= 1_000_000 -> "${bytes / 1_000_000} MB"
+    bytes > 0 -> "${maxOf(1L, bytes / 1000)} KB"
+    else -> "0 MB"
+}
+
+/**
+ * Material 3 Expressive pull-to-refresh: the contained loading indicator, with a haptic tick when the
+ * pull passes the trigger point and another when the refresh finishes.
+ */
+@Composable
+fun ExpressivePullToRefresh(
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val state = rememberPullToRefreshState()
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(state) {
+        var armed = false
+        snapshotFlow { state.distanceFraction >= 1f }.collect { now ->
+            if (now && !armed) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            armed = now
+        }
+    }
+    var wasRefreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(refreshing) {
+        if (wasRefreshing && !refreshing) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        wasRefreshing = refreshing
+    }
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = onRefresh,
+        modifier = modifier,
+        state = state,
+        indicator = {
+            PullToRefreshDefaults.LoadingIndicator(
+                state = state, isRefreshing = refreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        },
+        content = { content() },
+    )
 }

@@ -15,10 +15,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,12 +54,23 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.gollokothon.MainViewModel
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.mutableStateMapOf
+import app.gollokothon.data.Channel
 import app.gollokothon.data.PlaylistStub
+
+/** Where the user is inside one channel tab: home → playlist → story. Kept per tab. */
+private data class Nav(val playlist: PlaylistStub? = null, val story: String? = null)
 
 @Composable
 fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var openPlaylist by remember { mutableStateOf<PlaylistStub?>(null) }
+    val navs = remember { mutableStateMapOf<Channel, Nav>() }
+    val channel = Channel.entries[tab]
+    val nav = navs[channel] ?: Nav()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) { vm.events.collect { snackbar.showSnackbar(it) } }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
 
     val ui by vm.player.ui.collectAsStateWithLifecycle()
@@ -97,10 +108,12 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
     fun play(id: String) { vm.play(id); showPlayer = true }
 
     BackHandler(enabled = showPlayer) { showPlayer = false }
-    BackHandler(enabled = !showPlayer && openPlaylist != null) { openPlaylist = null }
+    BackHandler(enabled = !showPlayer && nav.story != null) { navs[channel] = nav.copy(story = null) }
+    BackHandler(enabled = !showPlayer && nav.story == null && nav.playlist != null) { navs[channel] = Nav() }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 Column {
                     if (current != null) MiniPlayer(
@@ -108,23 +121,31 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
                         onToggle = vm.player::toggle, onOpen = { showPlayer = true },
                     )
                     NavigationBar {
-                        NavigationBarItem(
-                            selected = tab == 0, onClick = { tab = 0; openPlaylist = null },
-                            icon = { Icon(Icons.Filled.Explore, null) }, label = { Text("Browse") },
-                        )
-                        NavigationBarItem(
-                            selected = tab == 1, onClick = { tab = 1 },
-                            icon = { Icon(Icons.Filled.VideoLibrary, null) }, label = { Text("Library") },
-                        )
+                        Channel.entries.forEachIndexed { i, ch ->
+                            NavigationBarItem(
+                                selected = tab == i,
+                                onClick = { if (tab == i) navs[ch] = Nav() else tab = i },
+                                icon = {
+                                    Icon(if (ch == Channel.SHORT) Icons.Filled.Bolt else Icons.AutoMirrored.Filled.MenuBook, null)
+                                },
+                                label = { Text(ch.tabLabel) },
+                            )
+                        }
                     }
                 }
             },
         ) { pad ->
             Box(Modifier.padding(bottom = pad.calculateBottomPadding())) {
+                val pl = nav.playlist
                 when {
-                    tab == 1 -> LibraryScreen(vm, ::play)
-                    openPlaylist != null -> PlaylistScreen(vm, openPlaylist!!, { openPlaylist = null }, ::play)
-                    else -> BrowseScreen(vm) { openPlaylist = it; vm.openPlaylist(it) }
+                    pl == null -> HomeScreen(vm, channel) { navs[channel] = Nav(playlist = it) }
+                    nav.story == null -> PlaylistScreen(
+                        vm, pl, onBack = { navs[channel] = Nav() },
+                        onOpenStory = { navs[channel] = nav.copy(story = it) }, onPlay = ::play,
+                    )
+                    else -> StoryScreen(
+                        vm, pl, nav.story, onBack = { navs[channel] = nav.copy(story = null) }, onPlay = ::play,
+                    )
                 }
             }
         }
