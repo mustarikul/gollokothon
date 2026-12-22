@@ -71,6 +71,18 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.gollokothon.MainViewModel
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.mutableStateMapOf
@@ -93,6 +105,13 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
     val ui by vm.player.ui.collectAsStateWithLifecycle()
     val episodes by vm.library.collectAsStateWithLifecycle()
     val current = episodes.firstOrNull { it.id == ui.id }
+    // The whole app follows the artwork colours of whatever is playing.
+    val curSeed = rememberSeed(vm, current?.id, current?.let(vm::thumb))
+
+    // Scroll positions live here so they survive leaving and re-entering a screen.
+    val gridStates = Channel.entries.associateWith { rememberLazyGridState() }
+    val listStates = remember { mutableMapOf<String, LazyListState>() }
+    val depth = if (nav.playlist == null) 0 else if (nav.story == null) 1 else 2
 
     LaunchedEffect(openPlayerSignal) { if (openPlayerSignal > 0) showPlayer = true }
 
@@ -125,18 +144,17 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
     fun play(id: String) { vm.play(id); showPlayer = true }
 
     BackHandler(enabled = showPlayer) { showPlayer = false }
-    BackHandler(enabled = !showPlayer && nav.story != null) { navs[channel] = nav.copy(story = null) }
-    BackHandler(enabled = !showPlayer && nav.story == null && nav.playlist != null) { navs[channel] = Nav() }
 
+    ArtworkTheme(curSeed) {
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 Column {
-                    if (current != null) ArtworkTheme(rememberSeed(vm, current.id, vm.thumb(current))) { MiniPlayer(
+                    if (current != null) MiniPlayer(
                         vm = vm, title = current.title, subtitle = current.playlist ?: current.channel, thumb = vm.thumb(current), playing = ui.playing,
                         onToggle = vm.player::toggle, onOpen = { showPlayer = true },
-                    ) }
+                    )
                     NavigationBar {
                         Channel.entries.forEachIndexed { i, ch ->
                             NavigationBarItem(
@@ -153,19 +171,16 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
             },
         ) { pad ->
             Box(Modifier.padding(bottom = pad.calculateBottomPadding())) {
-                val pl = nav.playlist
-                val plSeed = rememberSeed(vm, pl?.url, pl?.thumb)
-                ArtworkTheme(if (pl != null) plSeed else null) {
-                when {
-                    pl == null -> HomeScreen(vm, channel, onPlay = ::play) { navs[channel] = Nav(playlist = it) }
-                    nav.story == null -> PlaylistScreen(
-                        vm, pl, onBack = { navs[channel] = Nav() },
-                        onOpenStory = { navs[channel] = nav.copy(story = it) }, onPlay = ::play,
+                PredictiveBackLayers(
+                    depth = depth,
+                    enabled = !showPlayer,
+                    onPop = { navs[channel] = if (depth == 2) nav.copy(story = null) else Nav() },
+                ) { level ->
+                    BrowseLevel(
+                        vm, channel, nav, level, gridStates.getValue(channel),
+                        listState = { listStates.getOrPut(it) { LazyListState() } },
+                        onPlay = ::play, onNav = { navs[channel] = it },
                     )
-                    else -> StoryScreen(
-                        vm, pl, nav.story, onBack = { navs[channel] = nav.copy(story = null) }, onPlay = ::play,
-                    )
-                }
                 }
             }
         }
@@ -174,9 +189,8 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
             visible = showPlayer,
             enter = slideInVertically { it },
             exit = slideOutVertically { it },
-        ) {
-            ArtworkTheme(rememberSeed(vm, current?.id, current?.let(vm::thumb))) { PlayerScreen(vm) { showPlayer = false } }
-        }
+        ) { PlayerScreen(vm) { showPlayer = false } }
+    }
     }
 }
 
@@ -227,5 +241,81 @@ private fun MiniPlayer(vm: MainViewModel, title: String, subtitle: String, thumb
                 Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pause" else "Play")
             }
         }
+    }
+}
+
+@Composable
+private fun BrowseLevel(
+    vm: MainViewModel, channel: Channel, nav: Nav, level: Int, gridState: LazyGridState,
+    listState: (String) -> LazyListState, onPlay: (String) -> Unit, onNav: (Nav) -> Unit,
+) {
+    val pl = nav.playlist
+    if (level == 0 || pl == null) {
+        HomeScreen(
+            vm, channel, gridState, onPlay,
+            onOpen = { onNav(Nav(playlist = it)) },
+            onOpenEpisode = { p, story -> onNav(Nav(p, story)) },
+        )
+        return
+    }
+    ArtworkTheme(rememberSeed(vm, pl.url, pl.thumb)) {
+        val story = nav.story
+        if (level == 1 || story == null) PlaylistScreen(
+            vm, pl, listState(pl.url),
+            onBack = { onNav(Nav()) },
+            onOpenStory = { onNav(Nav(pl, it)) },
+            onPlay = onPlay,
+        ) else StoryScreen(
+            vm, pl, story, listState(pl.url + "#" + story),
+            onBack = { onNav(Nav(pl)) },
+            onPlay = onPlay,
+        )
+    }
+}
+
+/**
+ * Browse levels (home → playlist → story) with the Material 3 predictive back animation: while the
+ * gesture is in progress the current screen shrinks, rounds its corners and slides toward the swiped
+ * edge, revealing the previous screen underneath. Releasing commits; cancelling springs back.
+ */
+@Composable
+private fun PredictiveBackLayers(
+    depth: Int,
+    enabled: Boolean,
+    onPop: () -> Unit,
+    content: @Composable (level: Int) -> Unit,
+) {
+    val progress = remember { Animatable(0f) }
+    var edge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val dragging by remember { derivedStateOf { progress.value > 0f } }
+
+    PredictiveBackHandler(enabled = enabled && depth > 0) { events ->
+        try {
+            events.collect { e -> edge = e.swipeEdge; progress.snapTo(e.progress) }
+            progress.animateTo(1f, tween(160))
+            onPop()
+            progress.snapTo(0f)
+        } catch (c: CancellationException) {
+            withContext(NonCancellable) { progress.animateTo(0f, tween(220)) }
+            throw c
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        if (dragging && depth > 0) Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                val s = 0.94f + 0.06f * progress.value
+                scaleX = s; scaleY = s
+            }
+        ) { content(depth - 1) }
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                val p = progress.value
+                val s = 1f - 0.1f * p
+                scaleX = s; scaleY = s
+                translationX = (if (edge == BackEventCompat.EDGE_LEFT) 1f else -1f) * size.width * 0.05f * p
+                if (p > 0f) { clip = true; shape = RoundedCornerShape((28 * p).dp) }
+            }
+        ) { content(depth) }
     }
 }

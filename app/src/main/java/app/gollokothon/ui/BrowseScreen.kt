@@ -43,6 +43,8 @@ import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.material3.MaterialTheme
@@ -77,12 +79,16 @@ private fun rowEnv(vm: MainViewModel): RowEnv {
     val library by vm.library.collectAsStateWithLifecycle()
     val captions by vm.captions.collectAsStateWithLifecycle()
     val pui by vm.player.ui.collectAsStateWithLifecycle()
-    return RowEnv(downloads, remember(library) { library.associateBy { it.id } }, captions, pui.id, pui.playing)
+    val compact by vm.compact.collectAsStateWithLifecycle()
+    return RowEnv(downloads, remember(library) { library.associateBy { it.id } }, captions, pui.id, pui.playing, compact)
 }
 
 /** Layer 1: a channel's playlists (writers / topics / series), plus what you were in the middle of. */
 @Composable
-fun HomeScreen(vm: MainViewModel, channel: Channel, onPlay: (String) -> Unit, onOpen: (PlaylistStub) -> Unit) {
+fun HomeScreen(
+    vm: MainViewModel, channel: Channel, gridState: LazyGridState, onPlay: (String) -> Unit,
+    onOpen: (PlaylistStub) -> Unit, onOpenEpisode: (PlaylistStub, String?) -> Unit,
+) {
     LaunchedEffect(channel) { vm.ensurePlaylists(channel) }
     val state by vm.playlists(channel).collectAsStateWithLifecycle()
     val refreshing by vm.playlistsRefreshing(channel).collectAsStateWithLifecycle()
@@ -128,26 +134,35 @@ fun HomeScreen(vm: MainViewModel, channel: Channel, onPlay: (String) -> Unit, on
                     val urls = remember(s.value) { s.value.map { it.url }.toSet() }
                     // Episodes of this channel that are part-way through (resume position saved).
                     val inProgress = remember(library, urls, env.playingId) {
-                        library.filter { it.playlistUrl in urls && usableSaved(vm.savedPosition(it.id), it.durationSec) > 0 }
-                            .sortedByDescending { it.id == env.playingId }
+                        library.filter {
+                            it.playlistUrl in urls &&
+                                (it.id == env.playingId || usableSaved(vm.savedPosition(it.id), it.durationSec) > 0)
+                        }.sortedByDescending { vm.lastPlayed(it.id) }.take(5)
                     }
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(150.dp),
                         contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 16.dp),
+                        state = gridState,
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         if (inProgress.isNotEmpty()) item(key = "continue", span = { GridItemSpan(maxLineSpan) }) {
                             Column {
-                                SectionTitle(
-                                    "Continue listening",
-                                    badge = { Badge { Text(inProgress.size.toString()) } },
-                                )
-                                val shown = inProgress.take(3)
+                                SectionTitle("Continue listening")
+                                val shown = inProgress
                                 Column(
                                     Modifier.padding(horizontal = 8.dp),
                                     verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                                 ) {
-                                    shown.forEachIndexed { i, ep -> ContinueRow(vm, env, ep, onPlay, i, shown.size) }
+                                    shown.forEachIndexed { i, ep ->
+                                        ContinueRow(
+                                            vm, env, ep, onPlay,
+                                            onOpen = {
+                                                s.value.firstOrNull { it.url == ep.playlistUrl }
+                                                    ?.let { p -> onOpenEpisode(p, vm.storyKeyFor(p.url, ep.id)) }
+                                            },
+                                            i, shown.size,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -182,6 +197,7 @@ fun HomeScreen(vm: MainViewModel, channel: Channel, onPlay: (String) -> Unit, on
 fun PlaylistScreen(
     vm: MainViewModel,
     playlist: PlaylistStub,
+    listState: LazyListState,
     onBack: () -> Unit,
     onOpenStory: (String) -> Unit,
     onPlay: (String) -> Unit,
@@ -226,6 +242,7 @@ fun PlaylistScreen(
                 }
                 is Load.Ok -> LazyColumn(
                     Modifier.fillMaxSize(),
+                    state = listState,
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
                 ) {
@@ -277,6 +294,7 @@ fun StoryScreen(
     vm: MainViewModel,
     playlist: PlaylistStub,
     storyKey: String,
+    listState: LazyListState,
     onBack: () -> Unit,
     onPlay: (String) -> Unit,
 ) {
@@ -316,6 +334,7 @@ fun StoryScreen(
             val parts = series?.parts ?: emptyList()
             LazyColumn(
                 Modifier.fillMaxSize(),
+                state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {

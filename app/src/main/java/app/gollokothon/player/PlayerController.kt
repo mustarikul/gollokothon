@@ -30,6 +30,7 @@ data class PlayerUi(
 /** Thin wrapper over a MediaController bound to PlaybackService. Call from the main thread. */
 class PlayerController(private val ctx: Context, scope: CoroutineScope) {
     private val prefs = ctx.getSharedPreferences("positions", Context.MODE_PRIVATE)
+    private val lastPrefs = ctx.getSharedPreferences("lastplayed", Context.MODE_PRIVATE)
     private var mc: MediaController? = null
     private var pending: (() -> Unit)? = null
 
@@ -84,6 +85,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         val c = mc ?: return
         val id = c.currentMediaItem?.mediaId ?: return
         prefs.edit().putLong(id, c.currentPosition).apply()
+        lastPrefs.edit().putLong(id, System.currentTimeMillis()).apply()
     }
 
     fun play(e: Episode, file: File) {
@@ -115,6 +117,8 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
     }
 
     /** Last saved resume position for an episode, in ms (0 if never played). */
+    /** When an episode was last listened to (epoch ms, 0 = never). */
+    fun lastPlayed(id: String): Long = lastPrefs.getLong(id, 0L)
     fun saved(id: String): Long = prefs.getLong(id, 0L)
     fun pause() { mc?.pause() }
     fun toggle() { mc?.let { if (it.isPlaying) it.pause() else it.play() } }

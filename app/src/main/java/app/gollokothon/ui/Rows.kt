@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.DropdownMenu
@@ -50,39 +53,65 @@ class RowEnv(
     val captions: Map<String, Boolean>,
     val playingId: String?,
     val isPlaying: Boolean,
+    val compact: Boolean = false,
 )
 
 @Composable
 private fun rowColors(): ListItemColors =
     ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-private fun playLabel(durationSec: Long, savedMs: Long): String {
+private fun playLabel(durationSec: Long, savedMs: Long, finished: Boolean): String {
+    if (finished) return "Played"
     val leftMin = ((durationSec * 1000 - savedMs) / 60_000).coerceAtLeast(1)
     val h = leftMin / 60; val m = leftMin % 60
     val t = if (h > 0) "${h}h ${m}m" else "$m min"
-    return if (savedMs > 0) "$t left" else t
+    return if (savedMs > 5_000) "$t left" else t
 }
 
 /** Resume position worth showing (ignores "just started" and "basically finished"). */
 fun usableSaved(savedMs: Long, durationSec: Long): Long =
     if (savedMs > 5_000 && savedMs < durationSec * 1000 - 10_000) savedMs else 0L
 
-/** Podium-style play button: listened part filled, "12 min left" label. */
+private fun estimateBytes(durationSec: Long, compact: Boolean): Long = durationSec * if (compact) 8_750L else 16_000L
+
+/**
+ * The split time chip, shown for every episode. The accent fill grows from 0 to 100% as you listen and
+ * ticks live while the episode is playing. Tap: play (downloaded) or download (not yet).
+ */
 @Composable
-fun EpisodePlayButton(vm: MainViewModel, env: RowEnv, ep: Episode, onPlay: (String) -> Unit) {
-    val current = env.playingId == ep.id
-    val saved = remember(ep.id, env.playingId) { usableSaved(vm.savedPosition(ep.id), ep.durationSec) }
-    val progress = if (saved > 0) saved.toFloat() / (ep.durationSec * 1000).coerceAtLeast(1) else 0f
-    StateDisplayingToggleButton(
-        state = progress,
-        minimumState = 0.03f,
-        checked = current,
-        onCheckedChange = { if (current) vm.player.toggle() else onPlay(ep.id) },
-    ) { tint ->
-        Icon(if (current && env.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = tint)
-        Spacer(Modifier.width(8.dp))
-        Text(playLabel(ep.durationSec, saved), color = tint, style = MaterialTheme.typography.labelLarge)
+fun EpisodePlayButton(
+    vm: MainViewModel, env: RowEnv, id: String, durationSec: Long, downloaded: Boolean,
+    onPlay: (String) -> Unit, onDownload: () -> Unit,
+) {
+    val current = downloaded && env.playingId == id
+    val totalMs = (durationSec * 1000).coerceAtLeast(1)
+    val savedRaw = if (current) 0L else remember(id, env.playingId) { vm.savedPosition(id) }
+    @Composable
+    fun Chip(posMs: Long) {
+        val finished = !current && posMs > 0 && posMs >= totalMs - 10_000
+        val shown = if (finished) totalMs else posMs
+        StateDisplayingToggleButton(
+            state = (shown.toFloat() / totalMs).coerceIn(0f, 1f),
+            minimumState = 0.03f,
+            checked = current,
+            onCheckedChange = { if (!downloaded) onDownload() else if (current) vm.player.toggle() else onPlay(id) },
+        ) { tint ->
+            Icon(
+                when {
+                    !downloaded -> Icons.Rounded.Download
+                    current && env.isPlaying -> Icons.Rounded.Pause
+                    else -> Icons.Rounded.PlayArrow
+                },
+                null, tint = tint,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(playLabel(durationSec, shown, finished), color = tint, style = MaterialTheme.typography.labelLarge)
+        }
     }
+    if (current) {
+        val pos by vm.player.position.collectAsStateWithLifecycle()
+        Chip(pos)
+    } else Chip(savedRaw)
 }
 
 /**
@@ -145,9 +174,9 @@ fun EpisodeRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (ep != null) {
-                    EpisodePlayButton(vm, env, ep, onPlay)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                EpisodePlayButton(vm, env, v.id, v.durationSec, ep != null, onPlay) { vm.download(v, playlist) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (ep != null) {
                         val size = remember(ep.id) { vm.audioSize(ep) }
                         SizePill(fmtSize(size))
                         androidx.compose.foundation.layout.Box {
@@ -159,25 +188,29 @@ fun EpisodeRow(
                                 )
                             }
                         }
+                    } else {
+                        SizePill("~" + fmtSize(estimateBytes(v.durationSec, env.compact)))
+                        Spacer(Modifier.width(8.dp))
+                        DownloadButton(
+                            downloaded = false, state = dl,
+                            onDownload = { vm.download(v, playlist) }, onPlay = {},
+                        )
                     }
-                } else {
-                    Spacer(Modifier.width(1.dp))
-                    DownloadButton(
-                        downloaded = false, state = dl,
-                        onDownload = { vm.download(v, playlist) }, onPlay = {},
-                    )
                 }
             }
         }
     }
 }
 
-/** An in-progress episode on Home ("Continue listening"). */
+/** An in-progress episode on Home. The card opens its playlist/story; only the time chip resumes playback. */
 @Composable
-fun ContinueRow(vm: MainViewModel, env: RowEnv, ep: Episode, onPlay: (String) -> Unit, index: Int, count: Int) {
+fun ContinueRow(
+    vm: MainViewModel, env: RowEnv, ep: Episode,
+    onPlay: (String) -> Unit, onOpen: () -> Unit, index: Int, count: Int,
+) {
     SegmentedListItem(
         modifier = if (count == 1) Modifier.clip(RoundedCornerShape(16.dp)) else Modifier,
-        onClick = { onPlay(ep.id) },
+        onClick = onOpen,
         shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
         colors = rowColors(),
         overlineContent = { Text(ep.playlist ?: ep.channel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -193,7 +226,7 @@ fun ContinueRow(vm: MainViewModel, env: RowEnv, ep: Episode, onPlay: (String) ->
                 Thumb(vm.thumb(ep), Modifier.size(48.dp), 16.dp)
             }
             Spacer(Modifier.height(8.dp))
-            EpisodePlayButton(vm, env, ep, onPlay)
+            EpisodePlayButton(vm, env, ep.id, ep.durationSec, true, onPlay) {}
         }
     }
 }

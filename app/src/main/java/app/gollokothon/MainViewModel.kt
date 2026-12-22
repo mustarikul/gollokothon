@@ -12,6 +12,8 @@ import app.gollokothon.data.Cue
 import app.gollokothon.data.Episode
 import app.gollokothon.data.Load
 import app.gollokothon.data.PlaylistStub
+import app.gollokothon.data.Series
+import app.gollokothon.data.Stories
 import app.gollokothon.data.VideoStub
 import app.gollokothon.data.YouTubeRepo
 import app.gollokothon.data.friendlyError
@@ -270,6 +272,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun savedPosition(id: String): Long = player.saved(id)
+    fun lastPlayed(id: String): Long = player.lastPlayed(id)
+
+    /** If [videoId] belongs to a multi-part story of the (cached) playlist, that story's key. */
+    fun storyKeyFor(playlistUrl: String, videoId: String): String? =
+        YouTubeRepo.cachedVideos(playlistUrl)?.let(Stories::group)
+            ?.filterIsInstance<Series>()?.firstOrNull { s -> s.parts.any { it.video.id == videoId } }?.key
 
     fun hasBundled(id: String) = g.bundled.has(id)
 

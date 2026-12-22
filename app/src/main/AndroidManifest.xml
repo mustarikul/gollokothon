@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <application
+        android:enableOnBackInvokedCallback="true"
         android:name=".GApp"
         android:allowBackup="true"
         android:largeHeap="true"
