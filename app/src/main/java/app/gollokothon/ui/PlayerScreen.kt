@@ -38,7 +38,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.IconButtonWidthOption
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -183,15 +182,15 @@ private fun Controls(vm: MainViewModel, playing: Boolean, durationMs: Long, pos:
                     onClick = { vm.player.skip(-10_000) },
                 ) { Icon(Icons.Rounded.Replay10, "Back 10 seconds", Modifier.size(IconButtonDefaults.largeIconSize)) }
 
+                val baseSize = IconButtonDefaults.largeContainerSize()
                 val targetWidth by animateDpAsState(
-                    targetValue = if (playing) IconButtonDefaults.largeContainerSize(IconButtonWidthOption.Uniform).width
-                    else IconButtonDefaults.largeContainerSize(IconButtonWidthOption.Wide).width,
+                    targetValue = if (playing) baseSize.width else baseSize.width * 1.5f,
                     animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
                     label = "playWidth",
                 )
                 FilledIconButton(
                     modifier = Modifier
-                        .height(IconButtonDefaults.largeContainerSize(IconButtonWidthOption.Narrow).height)
+                        .height(baseSize.height)
                         .width(targetWidth),
                     shapes = IconButtonDefaults.shapes(
                         shape = IconButtonDefaults.largeSquareShape,

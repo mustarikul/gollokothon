@@ -69,6 +69,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("androidx.media3:media3-session:1.8.0")
 
+    implementation("com.materialkolor:material-kolor:5.0.0-alpha06")   // artwork-tinted colour schemes
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
 

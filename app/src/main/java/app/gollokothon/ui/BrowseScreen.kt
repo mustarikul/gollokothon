@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -118,7 +119,7 @@ fun HomeScreen(vm: MainViewModel, channel: Channel, onPlay: (String) -> Unit, on
         ) {
             when (val s = state) {
                 Load.Loading -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    ContainedContainedLoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
+                    ContainedLoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
                 }
                 is Load.Err -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     ErrorBox(s.message) { vm.refreshPlaylists(channel) }

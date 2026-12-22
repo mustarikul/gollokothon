@@ -133,10 +133,10 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 Column {
-                    if (current != null) MiniPlayer(
+                    if (current != null) ArtworkTheme(rememberSeed(vm, current.id, vm.thumb(current))) { MiniPlayer(
                         vm = vm, title = current.title, subtitle = current.playlist ?: current.channel, thumb = vm.thumb(current), playing = ui.playing,
                         onToggle = vm.player::toggle, onOpen = { showPlayer = true },
-                    )
+                    ) }
                     NavigationBar {
                         Channel.entries.forEachIndexed { i, ch ->
                             NavigationBarItem(
@@ -154,6 +154,8 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
         ) { pad ->
             Box(Modifier.padding(bottom = pad.calculateBottomPadding())) {
                 val pl = nav.playlist
+                val plSeed = rememberSeed(vm, pl?.url, pl?.thumb)
+                ArtworkTheme(if (pl != null) plSeed else null) {
                 when {
                     pl == null -> HomeScreen(vm, channel, onPlay = ::play) { navs[channel] = Nav(playlist = it) }
                     nav.story == null -> PlaylistScreen(
@@ -164,6 +166,7 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
                         vm, pl, nav.story, onBack = { navs[channel] = nav.copy(story = null) }, onPlay = ::play,
                     )
                 }
+                }
             }
         }
 
@@ -171,7 +174,9 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
             visible = showPlayer,
             enter = slideInVertically { it },
             exit = slideOutVertically { it },
-        ) { PlayerScreen(vm) { showPlayer = false } }
+        ) {
+            ArtworkTheme(rememberSeed(vm, current?.id, current?.let(vm::thumb))) { PlayerScreen(vm) { showPlayer = false } }
+        }
     }
 }
 

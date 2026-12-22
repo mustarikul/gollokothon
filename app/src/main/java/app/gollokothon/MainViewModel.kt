@@ -1,7 +1,10 @@
 package app.gollokothon
 
 import android.app.Application
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.AndroidViewModel
+import com.materialkolor.ktx.themeColorOrNull
 import androidx.lifecycle.viewModelScope
 import app.gollokothon.data.CaptionProbe
 import app.gollokothon.data.Channel
@@ -227,6 +230,43 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    // ---- artwork seed colours (for tinting) ----
+    private val seedPrefs = app.getSharedPreferences("seeds", android.content.Context.MODE_PRIVATE)
+    private val seedMem = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val NO_SEED = 0
+
+    /** 0 = looked, nothing usable. */
+    fun cachedSeed(key: String): Int? {
+        val v = seedMem[key] ?: seedPrefs.takeIf { it.contains(key) }?.getInt(key, NO_SEED)?.also { seedMem[key] = it }
+        return v?.takeIf { it != NO_SEED }
+    }
+
+    /** Dominant "theme colour" of the artwork, worked out once and remembered. */
+    suspend fun seedFor(key: String, source: Any?): Int? {
+        cachedSeed(key)?.let { return it }
+        if (seedMem[key] == NO_SEED) return null
+        val color = withContext(Dispatchers.IO) {
+            runCatching {
+                val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
+                val bmp = when (source) {
+                    is java.io.File -> android.graphics.BitmapFactory.decodeFile(source.path, opts)
+                    is String -> {
+                        val req = okhttp3.Request.Builder().url(source).build()
+                        g.http.newCall(req).execute().use { r ->
+                            val b = r.body.bytes()
+                            android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, opts)
+                        }
+                    }
+                    else -> null
+                }
+                bmp?.asImageBitmap()?.themeColorOrNull()?.toArgb()
+            }.getOrNull()
+        }
+        val v = color ?: NO_SEED
+        seedMem[key] = v; seedPrefs.edit().putInt(key, v).apply()
+        return color
     }
 
     fun savedPosition(id: String): Long = player.saved(id)

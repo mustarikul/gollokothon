@@ -30,3 +30,26 @@ fun AppTheme(content: @Composable () -> Unit) {
         content = content,
     )
 }
+
+/**
+ * Re-tints everything inside with a colour scheme generated from the artwork's seed colour
+ * (Podium's "artwork colours"). With no seed it leaves the app theme untouched.
+ */
+@Composable
+fun ArtworkTheme(seed: Int?, content: @Composable () -> Unit) {
+    if (seed == null) { content(); return }
+    com.materialkolor.DynamicMaterialExpressiveTheme(seedColor = androidx.compose.ui.graphics.Color(seed)) {
+        // The library theme resets typography; put the app's fonts back.
+        androidx.compose.material3.MaterialTheme(typography = AppTypography) { content() }
+    }
+}
+
+/** The seed colour for some artwork (cached on disk by the view model); null until known or if none. */
+@Composable
+fun rememberSeed(vm: app.gollokothon.MainViewModel, key: String?, source: Any?): Int? {
+    if (key == null) return null
+    val seed = androidx.compose.runtime.produceState<Int?>(initialValue = vm.cachedSeed(key), key) {
+        value = vm.seedFor(key, source)
+    }
+    return seed.value
+}

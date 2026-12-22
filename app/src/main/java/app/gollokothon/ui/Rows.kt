@@ -78,10 +78,10 @@ fun EpisodePlayButton(vm: MainViewModel, env: RowEnv, ep: Episode, onPlay: (Stri
         minimumState = 0.03f,
         checked = current,
         onCheckedChange = { if (current) vm.player.toggle() else onPlay(ep.id) },
-    ) {
-        Icon(if (current && env.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null)
+    ) { tint ->
+        Icon(if (current && env.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, null, tint = tint)
         Spacer(Modifier.width(8.dp))
-        Text(playLabel(ep.durationSec, saved))
+        Text(playLabel(ep.durationSec, saved), color = tint, style = MaterialTheme.typography.labelLarge)
     }
 }
 

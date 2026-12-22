@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material.icons.rounded.DoubleArrow
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonColors
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -192,16 +189,20 @@ fun SectionTitle(title: String, modifier: Modifier = Modifier, badge: (@Composab
 /** Fills the left [state] fraction with the "left" content and the rest with the "right" one (Podium). */
 @Composable
 fun StateDisplayingComponent(state: Float, minimumState: Float = 0f, content: @Composable (left: Boolean) -> Unit) {
+    val pill = CircleShape
     val shown = if (state == 0f || state.isNaN()) 0f else state.coerceAtLeast(minimumState)
     val leftHalf = GenericShape { size, _ -> addRect(Rect(0f, 0f, size.width * shown, size.height)) }
     val rightHalf = GenericShape { size, _ -> addRect(Rect(size.width * shown, 0f, size.width, size.height)) }
-    Box {
+    Box(Modifier.clip(pill)) {
         Box(Modifier.clip(leftHalf)) { content(true) }
         Box(Modifier.clip(rightHalf)) { content(false) }
     }
 }
 
-/** The split play button: the listened part is drawn in the "checked" colours. */
+/**
+ * The split play button: the listened part is drawn in the accent colour, the rest in a quiet container.
+ * Built from plain layers (no ToggleButton) so it doesn't depend on the experimental button API.
+ */
 @Composable
 fun StateDisplayingToggleButton(
     state: Float,
@@ -209,21 +210,16 @@ fun StateDisplayingToggleButton(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    colors: ToggleButtonColors = ToggleButtonDefaults.toggleButtonColors(),
-    content: @Composable RowScope.() -> Unit,
+    content: @Composable RowScope.(contentColor: Color) -> Unit,
 ) {
-    val leftColor = ToggleButtonDefaults.toggleButtonColors(
-        containerColor = colors.checkedContainerColor, contentColor = colors.checkedContentColor,
-        checkedContainerColor = colors.checkedContainerColor, checkedContentColor = colors.checkedContentColor,
-    )
-    val rightColor = ToggleButtonDefaults.toggleButtonColors(
-        containerColor = colors.containerColor, contentColor = colors.contentColor,
-        checkedContainerColor = colors.containerColor, checkedContentColor = colors.contentColor,
-    )
+    val scheme = MaterialTheme.colorScheme
     StateDisplayingComponent(state, minimumState) { left ->
-        ToggleButton(
-            checked = checked, onCheckedChange = onCheckedChange, modifier = modifier,
-            colors = if (left) leftColor else rightColor, content = content,
-        )
+        val container = if (left) scheme.primary else if (checked) scheme.tertiaryContainer else scheme.secondaryContainer
+        val color = if (left) scheme.onPrimary else if (checked) scheme.onTertiaryContainer else scheme.onSecondaryContainer
+        Row(
+            modifier.background(container).clickable { onCheckedChange(!checked) }
+                .padding(horizontal = 20.dp).height(40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) { content(color) }
     }
 }
