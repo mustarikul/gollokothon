@@ -18,6 +18,7 @@ import app.gollokothon.data.VideoStub
 import app.gollokothon.data.YouTubeRepo
 import app.gollokothon.data.friendlyError
 import app.gollokothon.player.PlayerController
+import app.gollokothon.ui.Greetings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,13 +55,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setArtworkColors(on: Boolean) = g.settings.setArtworkColors(on)
     val player = PlayerController(app, viewModelScope)
 
-    private val _greeting = MutableStateFlow(app.gollokothon.ui.Greetings.pick())
+    private val _greeting = MutableStateFlow(Greetings.pick())
     private var greetedAt = System.currentTimeMillis()
     /** Header line on both home screens; changes each time the app is opened (or after a long break). */
     val greeting: StateFlow<String> = _greeting.asStateFlow()
     fun refreshGreeting() {
         if (System.currentTimeMillis() - greetedAt > 20 * 60_000L) {
-            _greeting.value = app.gollokothon.ui.Greetings.pick(); greetedAt = System.currentTimeMillis()
+            _greeting.value = Greetings.pick(); greetedAt = System.currentTimeMillis()
         }
     }
 

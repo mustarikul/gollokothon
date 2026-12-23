@@ -103,7 +103,7 @@ import app.gollokothon.data.PlaylistStub
 
 /** Position spring for page changes: critically damped, so screens glide in without overshooting the edge. */
 internal val NavSpring = androidx.compose.animation.core.spring<androidx.compose.ui.unit.IntOffset>(
-    dampingRatio = 1f, stiffness = 380f, visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold,
+    dampingRatio = 1f, stiffness = 380f,
 )
 
 /** Where the user is inside one channel tab: home → playlist → story. Kept per tab. */
