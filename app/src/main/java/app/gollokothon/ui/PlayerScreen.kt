@@ -167,6 +167,8 @@ fun PlayerScreen(vm: MainViewModel, onClose: () -> Unit, onOpenLocation: () -> U
 
 @Composable
 private fun Controls(vm: MainViewModel, playing: Boolean, durationMs: Long, pos: Long, speed: Float) {
+    val haptics = rememberHaptics()
+    val ui by vm.player.ui.collectAsStateWithLifecycle()
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
     val max = durationMs.coerceAtLeast(1).toFloat()

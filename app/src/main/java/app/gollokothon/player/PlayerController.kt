@@ -150,6 +150,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                 c.prepare()
                 c.play()
                 _rev.value++
+                Unit
             }
         }
         if (mc != null) go() else pending = go
