@@ -48,6 +48,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val downloads = g.downloads.state
     val captions = g.captionIndex.map
     val compact = g.settings.compact
+    val theme = g.settings.theme
+    val artworkColors = g.settings.artworkColors
+    fun setTheme(m: Int) = g.settings.setTheme(m)
+    fun setArtworkColors(on: Boolean) = g.settings.setArtworkColors(on)
     val player = PlayerController(app, viewModelScope)
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -290,9 +294,34 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun thumb(e: Episode): Any? = g.library.thumbModel(e)
 
+    fun isCompleted(id: String) = player.completed(id)
+
+    /** Plays an episode; if it is part of a story, the downloaded parts become a queue. */
     fun play(id: String) {
-        val e = library.value.firstOrNull { it.id == id } ?: return
-        player.play(e, g.library.audioFile(e))
+        val all = library.value
+        val e = all.firstOrNull { it.id == id } ?: return
+        val byId = all.associateBy { it.id }
+        val queue = e.playlistUrl?.let { url ->
+            YouTubeRepo.cachedVideos(url)?.let(Stories::group)
+                ?.filterIsInstance<Series>()?.firstOrNull { s -> s.parts.any { it.video.id == id } }
+                ?.parts?.mapNotNull { byId[it.video.id] }
+        }?.takeIf { it.size >= 2 } ?: listOf(e)
+        player.playQueue(queue.map { it to g.library.audioFile(it) }, id)
+    }
+
+    /** Where an episode lives in the browse tree: channel, playlist and (if multi-part) story key. */
+    fun locate(e: Episode): Triple<Channel, PlaylistStub, String?>? {
+        val url = e.playlistUrl ?: return null
+        for (ch in Channel.entries) {
+            val list = (plFlows.getValue(ch).value as? Load.Ok)?.value ?: YouTubeRepo.cachedPlaylists(ch)
+            val p = list?.firstOrNull { it.url == url } ?: continue
+            return Triple(ch, p, storyKeyFor(url, e.id))
+        }
+        return null
+    }
+
+    fun deleteAllDownloads() {
+        library.value.toList().forEach { delete(it) }
     }
 
     fun delete(e: Episode) {

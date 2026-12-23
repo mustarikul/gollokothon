@@ -25,11 +25,18 @@ data class PlayerUi(
     val durationMs: Long = 0,
     val speed: Float = 1f,
     val buffering: Boolean = false,
+    val hasNext: Boolean = false,
+    val hasPrev: Boolean = false,
 )
 
 /** Thin wrapper over a MediaController bound to PlaybackService. Call from the main thread. */
 class PlayerController(private val ctx: Context, scope: CoroutineScope) {
     private val prefs = ctx.getSharedPreferences("positions", Context.MODE_PRIVATE)
+    private val donePrefs = ctx.getSharedPreferences("completed", Context.MODE_PRIVATE)
+    private var trackedId: String? = null
+    private val _rev = MutableStateFlow(0)
+    /** Bumps whenever saved progress or completion changes, so lists can refresh their chips. */
+    val revision: StateFlow<Int> = _rev.asStateFlow()
     private val lastPrefs = ctx.getSharedPreferences("lastplayed", Context.MODE_PRIVATE)
     private var mc: MediaController? = null
     private var pending: (() -> Unit)? = null
@@ -40,9 +47,16 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
     val position: StateFlow<Long> = _pos.asStateFlow()
 
     private val listener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) trackedId?.let(::markCompleted)
+            trackedId = mediaItem?.mediaId
+        }
+
         override fun onEvents(player: Player, events: Player.Events) {
             sync(player)
-            if (!player.isPlaying) save()
+            if (player.playbackState == Player.STATE_ENDED) {
+                player.currentMediaItem?.mediaId?.let(::markCompleted)
+            } else if (!player.isPlaying) save()
         }
     }
 
@@ -77,44 +91,75 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
             durationMs = p.duration.takeIf { it != C.TIME_UNSET } ?: 0L,
             speed = p.playbackParameters.speed,
             buffering = p.playbackState == Player.STATE_BUFFERING,
+            hasNext = p.hasNextMediaItem(),
+            hasPrev = p.hasPreviousMediaItem(),
         )
+        if (trackedId == null) trackedId = p.currentMediaItem?.mediaId
         _pos.value = p.currentPosition
+    }
+
+    private fun markCompleted(id: String) {
+        donePrefs.edit().putBoolean(id, true).apply()
+        prefs.edit().putLong(id, 0L).apply()
+        lastPrefs.edit().putLong(id, System.currentTimeMillis()).apply()
+        _rev.value++
     }
 
     private fun save() {
         val c = mc ?: return
         val id = c.currentMediaItem?.mediaId ?: return
-        prefs.edit().putLong(id, c.currentPosition).apply()
+        val pos = c.currentPosition
+        val dur = c.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+        if (dur > 0 && pos >= dur - 10_000) { markCompleted(id); return }
+        if (pos > 5_000 && donePrefs.getBoolean(id, false)) donePrefs.edit().putBoolean(id, false).apply()
+        prefs.edit().putLong(id, pos).apply()
         lastPrefs.edit().putLong(id, System.currentTimeMillis()).apply()
+        _rev.value++
     }
 
-    fun play(e: Episode, file: File) {
+    private fun mediaItem(e: Episode, file: File) = MediaItem.Builder()
+        .setMediaId(e.id)
+        .setUri(Uri.fromFile(file))
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(app.gollokothon.data.Stories.displayTitle(e.title))
+                .setArtist(e.playlist ?: e.channel)
+                .setArtworkUri(e.thumb?.let(Uri::parse))
+                .build()
+        )
+        .build()
+
+    /**
+     * Plays [startId] from [items]. Several items (the downloaded parts of one story) form a queue, so
+     * playback moves on to the next part by itself and next/previous work from the player and notification.
+     */
+    fun playQueue(items: List<Pair<Episode, File>>, startId: String) {
         val go = {
             val c = mc!!
-            if (c.currentMediaItem?.mediaId == e.id) {
+            if (c.currentMediaItem?.mediaId == startId) {
                 if (!c.isPlaying) c.play()
             } else {
                 save()
-                val item = MediaItem.Builder()
-                    .setMediaId(e.id)
-                    .setUri(Uri.fromFile(file))
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(e.title)
-                            .setArtist(e.channel)
-                            .setArtworkUri(e.thumb?.let(Uri::parse))
-                            .build()
-                    )
-                    .build()
+                val idx = items.indexOfFirst { it.first.id == startId }.coerceAtLeast(0)
+                val e = items[idx].first
                 val saved = prefs.getLong(e.id, 0L)
                 val start = if (saved > 5_000 && saved < e.durationSec * 1000 - 10_000) saved else 0L
-                c.setMediaItem(item, start)
+                if (donePrefs.getBoolean(e.id, false) && start == 0L) donePrefs.edit().putBoolean(e.id, false).apply()
+                trackedId = e.id
+                c.setMediaItems(items.map { mediaItem(it.first, it.second) }, idx, start)
                 c.prepare()
                 c.play()
+                _rev.value++
             }
         }
         if (mc != null) go() else pending = go
     }
+
+    fun play(e: Episode, file: File) = playQueue(listOf(e to file), e.id)
+
+    fun completed(id: String): Boolean = donePrefs.getBoolean(id, false)
+    fun next() { mc?.seekToNextMediaItem() }
+    fun previous() { mc?.seekToPreviousMediaItem() }
 
     /** Last saved resume position for an episode, in ms (0 if never played). */
     /** When an episode was last listened to (epoch ms, 0 = never). */

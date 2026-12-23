@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -68,7 +70,8 @@ import app.gollokothon.MainViewModel
 private val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
 @Composable
-fun PlayerScreen(vm: MainViewModel, onClose: () -> Unit) {
+fun PlayerScreen(vm: MainViewModel, onClose: () -> Unit, onOpenLocation: () -> Unit) {
+    val haptics = rememberHaptics()
     val ui by vm.player.ui.collectAsStateWithLifecycle()
     val pos by vm.player.position.collectAsStateWithLifecycle()
     val cues by vm.cues.collectAsStateWithLifecycle()
@@ -92,13 +95,23 @@ fun PlayerScreen(vm: MainViewModel, onClose: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "Close player") }
-                Thumb(ep?.let(vm::thumb), Modifier.size(52.dp), 16.dp)
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(ep?.title ?: "", style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        ep?.channel ?: "", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                    )
+                // Tapping the artwork/title opens the playlist (or the story) this episode belongs to.
+                Row(
+                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                        .clickable { haptics.tap(); onOpenLocation() }.padding(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WideThumb(ep?.let(vm::thumb), width = 80.dp)
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(
+                            ep?.let { app.gollokothon.data.Stories.displayTitle(it.title) } ?: "",
+                            style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            ep?.let { it.playlist ?: it.channel } ?: "", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 if (ep != null) {
                     val ctx = LocalContext.current
@@ -179,7 +192,7 @@ private fun Controls(vm: MainViewModel, playing: Boolean, durationMs: Long, pos:
                         shape = IconButtonDefaults.largeSquareShape,
                         pressedShape = IconButtonDefaults.largePressedShape,
                     ),
-                    onClick = { vm.player.skip(-10_000) },
+                    onClick = { haptics.tap(); vm.player.skip(-10_000) },
                 ) { Icon(Icons.Rounded.Replay10, "Back 10 seconds", Modifier.size(IconButtonDefaults.largeIconSize)) }
 
                 val baseSize = IconButtonDefaults.largeContainerSize()
@@ -196,7 +209,7 @@ private fun Controls(vm: MainViewModel, playing: Boolean, durationMs: Long, pos:
                         shape = IconButtonDefaults.largeSquareShape,
                         pressedShape = IconButtonDefaults.largePressedShape,
                     ),
-                    onClick = { vm.player.toggle() },
+                    onClick = { haptics.toggle(!playing); vm.player.toggle() },
                 ) {
                     Icon(
                         if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -211,11 +224,19 @@ private fun Controls(vm: MainViewModel, playing: Boolean, durationMs: Long, pos:
                         shape = IconButtonDefaults.largeSquareShape,
                         pressedShape = IconButtonDefaults.largePressedShape,
                     ),
-                    onClick = { vm.player.skip(30_000) },
+                    onClick = { haptics.tap(); vm.player.skip(30_000) },
                 ) { Icon(Icons.Rounded.Forward30, "Forward 30 seconds", Modifier.size(IconButtonDefaults.largeIconSize)) }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center) {
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val queued = ui.hasNext || ui.hasPrev
+            if (queued) FilledTonalIconButton(
+                onClick = { haptics.tap(); vm.player.previous() }, enabled = ui.hasPrev,
+            ) { Icon(Icons.Rounded.SkipPrevious, "Previous episode") }
             val size = ButtonDefaults.ExtraSmallContainerHeight
             Button(
                 modifier = Modifier.heightIn(size).padding(4.dp),
@@ -237,6 +258,9 @@ private fun Controls(vm: MainViewModel, playing: Boolean, durationMs: Long, pos:
                     style = ButtonDefaults.textStyleFor(size),
                 )
             }
+            if (queued) FilledTonalIconButton(
+                onClick = { haptics.tap(); vm.player.next() }, enabled = ui.hasNext,
+            ) { Icon(Icons.Rounded.SkipNext, "Next episode") }
         }
     }
 }

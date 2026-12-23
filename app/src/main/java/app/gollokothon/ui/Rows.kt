@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,14 +57,14 @@ class RowEnv(
     val playingId: String?,
     val isPlaying: Boolean,
     val compact: Boolean = false,
+    val rev: Int = 0,
 )
 
 @Composable
 private fun rowColors(): ListItemColors =
     ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-private fun playLabel(durationSec: Long, savedMs: Long, finished: Boolean): String {
-    if (finished) return "Played"
+private fun playLabel(durationSec: Long, savedMs: Long): String {
     val leftMin = ((durationSec * 1000 - savedMs) / 60_000).coerceAtLeast(1)
     val h = leftMin / 60; val m = leftMin % 60
     val t = if (h > 0) "${h}h ${m}m" else "$m min"
@@ -74,38 +77,76 @@ fun usableSaved(savedMs: Long, durationSec: Long): Long =
 
 private fun estimateBytes(durationSec: Long, compact: Boolean): Long = durationSec * if (compact) 8_750L else 16_000L
 
+/** Rectangular (16:9) artwork, like the episode thumbnails themselves. */
+@Composable
+fun WideThumb(model: Any?, modifier: Modifier = Modifier, width: androidx.compose.ui.unit.Dp = 88.dp) {
+    Thumb(model, modifier.width(width).aspectRatio(16f / 9f), 12.dp)
+}
+
 /**
- * The split time chip, shown for every episode. The accent fill grows from 0 to 100% as you listen and
- * ticks live while the episode is playing. Tap: play (downloaded) or download (not yet).
+ * The split time chip, shown for every episode:
+ *  - downloaded: play icon + "12 min left", the fill grows 0→100% as you listen (live while playing);
+ *  - finished: a full chip that says "Completed" (remembered);
+ *  - not downloaded: same chip with a play icon; tapping it downloads the episode, and it turns into
+ *    a progress indicator while it downloads.
  */
 @Composable
 fun EpisodePlayButton(
     vm: MainViewModel, env: RowEnv, id: String, durationSec: Long, downloaded: Boolean,
-    onPlay: (String) -> Unit, onDownload: () -> Unit,
+    dl: DlState? = null, onPlay: (String) -> Unit, onDownload: () -> Unit,
 ) {
+    val haptics = rememberHaptics()
     val current = downloaded && env.playingId == id
     val totalMs = (durationSec * 1000).coerceAtLeast(1)
-    val savedRaw = if (current) 0L else remember(id, env.playingId) { vm.savedPosition(id) }
+
+    if (!downloaded && dl != null && dl.error == null) {
+        Row(Modifier.height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+            val p = dl.progress
+            if (p == null) CircularWavyProgressIndicator(Modifier.size(32.dp))
+            else CircularWavyProgressIndicator(progress = { p }, modifier = Modifier.size(32.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(dl.stage, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        }
+        return
+    }
+
+    val completed = downloaded && !current && remember(id, env.rev, env.playingId) { vm.isCompleted(id) }
+    val savedRaw = if (current || !downloaded) 0L else remember(id, env.playingId, env.rev) { vm.savedPosition(id) }
+
     @Composable
     fun Chip(posMs: Long) {
-        val finished = !current && posMs > 0 && posMs >= totalMs - 10_000
-        val shown = if (finished) totalMs else posMs
+        val shown = if (completed) totalMs else posMs
         StateDisplayingToggleButton(
             state = (shown.toFloat() / totalMs).coerceIn(0f, 1f),
             minimumState = 0.03f,
             checked = current,
-            onCheckedChange = { if (!downloaded) onDownload() else if (current) vm.player.toggle() else onPlay(id) },
+            onCheckedChange = {
+                haptics.tap()
+                when {
+                    !downloaded -> onDownload()
+                    current -> vm.player.toggle()
+                    else -> onPlay(id)
+                }
+            },
         ) { tint ->
             Icon(
                 when {
-                    !downloaded -> Icons.Rounded.Download
+                    completed -> Icons.Rounded.Check
+                    dl?.error != null -> Icons.Rounded.Refresh
                     current && env.isPlaying -> Icons.Rounded.Pause
                     else -> Icons.Rounded.PlayArrow
                 },
                 null, tint = tint,
             )
             Spacer(Modifier.width(8.dp))
-            Text(playLabel(durationSec, shown, finished), color = tint, style = MaterialTheme.typography.labelLarge)
+            Text(
+                when {
+                    completed -> "Completed"
+                    dl?.error != null -> "Retry"
+                    else -> playLabel(durationSec, posMs)
+                },
+                color = tint, style = MaterialTheme.typography.labelLarge,
+            )
         }
     }
     if (current) {
@@ -152,11 +193,7 @@ fun EpisodeRow(
                 Text(listOfNotNull(tag, fmtTime(v.durationSec * 1000)).joinToString(" \u2022 "))
             }
         },
-        supportingContent = when {
-            dl?.error != null -> ({ Text("Failed: ${dl.error}", color = MaterialTheme.colorScheme.error) })
-            dl != null -> ({ Text(dl.stage) })
-            else -> null
-        },
+        supportingContent = if (dl?.error != null) ({ Text("Failed: ${dl.error}", color = MaterialTheme.colorScheme.error) }) else null,
     ) {
         Column {
             Spacer(Modifier.height(8.dp))
@@ -166,7 +203,7 @@ fun EpisodeRow(
                     style = MaterialTheme.typography.titleMediumEmphasized,
                     modifier = Modifier.weight(1f),
                 )
-                Thumb(v.thumb, Modifier.size(48.dp), 16.dp)
+                WideThumb(v.thumb)
             }
             Spacer(Modifier.height(8.dp))
             Row(
@@ -174,7 +211,7 @@ fun EpisodeRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                EpisodePlayButton(vm, env, v.id, v.durationSec, ep != null, onPlay) { vm.download(v, playlist) }
+                EpisodePlayButton(vm, env, v.id, v.durationSec, ep != null, dl, onPlay) { vm.download(v, playlist) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (ep != null) {
                         val size = remember(ep.id) { vm.audioSize(ep) }
@@ -190,11 +227,6 @@ fun EpisodeRow(
                         }
                     } else {
                         SizePill("~" + fmtSize(estimateBytes(v.durationSec, env.compact)))
-                        Spacer(Modifier.width(8.dp))
-                        DownloadButton(
-                            downloaded = false, state = dl,
-                            onDownload = { vm.download(v, playlist) }, onPlay = {},
-                        )
                     }
                 }
             }
@@ -219,14 +251,14 @@ fun ContinueRow(
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text(
-                    ep.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    app.gollokothon.data.Stories.displayTitle(ep.title), maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleMediumEmphasized,
                     modifier = Modifier.weight(1f),
                 )
-                Thumb(vm.thumb(ep), Modifier.size(48.dp), 16.dp)
+                WideThumb(vm.thumb(ep))
             }
             Spacer(Modifier.height(8.dp))
-            EpisodePlayButton(vm, env, ep.id, ep.durationSec, true, onPlay) {}
+            EpisodePlayButton(vm, env, ep.id, ep.durationSec, true, null, onPlay) {}
         }
     }
 }

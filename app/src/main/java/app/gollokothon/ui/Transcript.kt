@@ -141,8 +141,6 @@ fun Transcript(cues: List<Cue>, positionMs: Long, onSeek: (Long) -> Unit, modifi
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             ) {
-                Icon(Icons.Filled.MyLocation, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
                 Text("Jump to current line", style = MaterialTheme.typography.labelLarge)
             }
         }

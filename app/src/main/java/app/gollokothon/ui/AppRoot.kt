@@ -83,6 +83,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import app.gollokothon.data.Stories
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.mutableStateMapOf
@@ -94,10 +99,12 @@ private data class Nav(val playlist: PlaylistStub? = null, val story: String? = 
 
 @Composable
 fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState { Channel.entries.size }
+    val scope = rememberCoroutineScope()
+    val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val haptics = rememberHaptics()
+    val tab = pagerState.currentPage
     val navs = remember { mutableStateMapOf<Channel, Nav>() }
-    val channel = Channel.entries[tab]
-    val nav = navs[channel] ?: Nav()
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { vm.events.collect { snackbar.showSnackbar(it) } }
     var showPlayer by rememberSaveable { mutableStateOf(false) }
@@ -111,7 +118,6 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
     // Scroll positions live here so they survive leaving and re-entering a screen.
     val gridStates = Channel.entries.associateWith { rememberLazyGridState() }
     val listStates = remember { mutableMapOf<String, LazyListState>() }
-    val depth = if (nav.playlist == null) 0 else if (nav.story == null) 1 else 2
 
     LaunchedEffect(openPlayerSignal) { if (openPlayerSignal > 0) showPlayer = true }
 
@@ -152,14 +158,22 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
             bottomBar = {
                 Column {
                     if (current != null) MiniPlayer(
-                        vm = vm, title = current.title, subtitle = current.playlist ?: current.channel, thumb = vm.thumb(current), playing = ui.playing,
-                        onToggle = vm.player::toggle, onOpen = { showPlayer = true },
+                        vm = vm,
+                        title = Stories.displayTitle(current.title),
+                        subtitle = current.playlist ?: current.channel,
+                        thumb = vm.thumb(current), playing = ui.playing,
+                        onToggle = { haptics.toggle(!ui.playing); vm.player.toggle() },
+                        onOpen = { haptics.tap(); showPlayer = true },
                     )
                     NavigationBar {
                         Channel.entries.forEachIndexed { i, ch ->
                             NavigationBarItem(
                                 selected = tab == i,
-                                onClick = { if (tab == i) navs[ch] = Nav() else tab = i },
+                                onClick = {
+                                    haptics.tick()
+                                    if (tab == i) navs[ch] = Nav()
+                                    else scope.launch { pagerState.animateScrollToPage(i, animationSpec = spatial) }
+                                },
                                 icon = {
                                     Icon(if (ch == Channel.SHORT) Icons.Filled.Bolt else Icons.AutoMirrored.Filled.MenuBook, null)
                                 },
@@ -170,16 +184,23 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
                 }
             },
         ) { pad ->
-            Box(Modifier.padding(bottom = pad.calculateBottomPadding())) {
+            // Short and Long are pages of a pager: swipe between them or tap the bar (expressive spring).
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.padding(bottom = pad.calculateBottomPadding()),
+            ) { page ->
+                val ch = Channel.entries[page]
+                val n = navs[ch] ?: Nav()
+                val d = if (n.playlist == null) 0 else if (n.story == null) 1 else 2
                 PredictiveBackLayers(
-                    depth = depth,
-                    enabled = !showPlayer,
-                    onPop = { navs[channel] = if (depth == 2) nav.copy(story = null) else Nav() },
+                    depth = d,
+                    enabled = !showPlayer && pagerState.currentPage == page,
+                    onPop = { navs[ch] = if (d == 2) n.copy(story = null) else Nav() },
                 ) { level ->
                     BrowseLevel(
-                        vm, channel, nav, level, gridStates.getValue(channel),
+                        vm, ch, n, level, gridStates.getValue(ch),
                         listState = { listStates.getOrPut(it) { LazyListState() } },
-                        onPlay = ::play, onNav = { navs[channel] = it },
+                        onPlay = ::play, onNav = { navs[ch] = it },
                     )
                 }
             }
@@ -189,7 +210,21 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
             visible = showPlayer,
             enter = slideInVertically { it },
             exit = slideOutVertically { it },
-        ) { PlayerScreen(vm) { showPlayer = false } }
+        ) {
+            PlayerScreen(
+                vm,
+                onClose = { haptics.tap(); showPlayer = false },
+                onOpenLocation = {
+                    current?.let { e ->
+                        vm.locate(e)?.let { (ch, p, story) ->
+                            navs[ch] = Nav(p, story)
+                            scope.launch { pagerState.scrollToPage(ch.ordinal) }
+                            showPlayer = false
+                        }
+                    }
+                },
+            )
+        }
     }
     }
 }

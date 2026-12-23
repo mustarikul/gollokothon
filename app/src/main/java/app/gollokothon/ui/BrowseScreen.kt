@@ -33,14 +33,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.Badge
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -80,7 +83,8 @@ private fun rowEnv(vm: MainViewModel): RowEnv {
     val captions by vm.captions.collectAsStateWithLifecycle()
     val pui by vm.player.ui.collectAsStateWithLifecycle()
     val compact by vm.compact.collectAsStateWithLifecycle()
-    return RowEnv(downloads, remember(library) { library.associateBy { it.id } }, captions, pui.id, pui.playing, compact)
+    val rev by vm.player.revision.collectAsStateWithLifecycle()
+    return RowEnv(downloads, remember(library) { library.associateBy { it.id } }, captions, pui.id, pui.playing, compact, rev)
 }
 
 /** Layer 1: a channel's playlists (writers / topics / series), plus what you were in the middle of. */
@@ -94,8 +98,9 @@ fun HomeScreen(
     val refreshing by vm.playlistsRefreshing(channel).collectAsStateWithLifecycle()
     val library by vm.library.collectAsStateWithLifecycle()
     val env = rowEnv(vm)
+    val haptics = rememberHaptics()
     var showStorage by remember { mutableStateOf(false) }
-    if (showStorage) StorageDialog(vm) { showStorage = false }
+    if (showStorage) SettingsDialog(vm) { showStorage = false }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
@@ -112,8 +117,8 @@ fun HomeScreen(
                             containerColor = MaterialTheme.colorScheme.surfaceContainer,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         ),
-                        onClick = { showStorage = true },
-                    ) { Icon(Icons.Rounded.Storage, "Storage") }
+                        onClick = { haptics.tap(); showStorage = true },
+                    ) { Icon(Icons.Rounded.Settings, "Settings") }
                 },
             )
         },
@@ -131,6 +136,7 @@ fun HomeScreen(
                     ErrorBox(s.message) { vm.refreshPlaylists(channel) }
                 }
                 is Load.Ok -> {
+                    val sorted = remember(s.value) { Stories.sortedByName(s.value) { it.name } }
                     val urls = remember(s.value) { s.value.map { it.url }.toSet() }
                     // Episodes of this channel that are part-way through (resume position saved).
                     val inProgress = remember(library, urls, env.playingId) {
@@ -169,7 +175,7 @@ fun HomeScreen(
                         item(key = "playlists", span = { GridItemSpan(maxLineSpan) }) {
                             SectionTitle(if (channel == Channel.LONG) "Writers & series" else "Playlists")
                         }
-                        items(s.value, key = { it.url }) { p ->
+                        items(sorted, key = { it.url }) { p ->
                             Column(
                                 Modifier.clip(RoundedCornerShape(16.dp)).clickable { onOpen(p) }.padding(8.dp)
                             ) {
@@ -211,7 +217,6 @@ fun PlaylistScreen(
     val items = remember(ok?.value) { ok?.value?.let(Stories::group) ?: emptyList() }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
         topBar = {
             LargeTopAppBar(
@@ -220,9 +225,7 @@ fun PlaylistScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
                 actions = {
-                    if (ok != null) IconButton(onClick = { vm.downloadAll(ok.value, playlist) }) {
-                        Icon(Icons.Filled.DownloadForOffline, "Download all")
-                    }
+                    if (ok != null) DownloadAllPill { vm.downloadAll(ok.value, playlist) }
                 },
                 scrollBehavior = scroll,
             )
@@ -233,6 +236,9 @@ fun PlaylistScreen(
             onRefresh = { vm.refreshPlaylist(playlist) },
             modifier = Modifier.padding(pad).fillMaxSize(),
         ) {
+          // The collapsing app bar must sit *inside* the pull-to-refresh box, so that expanding the bar
+          // wins over starting a refresh when you scroll back up.
+          Box(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
             when (val s = state) {
                 Load.Loading -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     ContainedLoadingIndicator(Modifier.align(Alignment.Center).size(64.dp))
@@ -251,6 +257,7 @@ fun PlaylistScreen(
                     }
                 }
             }
+          }
         }
     }
 }
@@ -264,16 +271,16 @@ private fun StoryRow(
         is Single -> EpisodeRow(vm, env, item.video, item.title, item.partTag, playlist, onPlay, index, count)
         is Series -> {
             val have = item.parts.count { it.video.id in env.library }
-            val totalMin = item.parts.sumOf { it.video.durationSec } / 60
+            val totalMin = (item.parts.sumOf { it.video.durationSec } / 60).toInt()
             val total = item.parts.maxOf { it.total ?: 0 }.coerceAtLeast(item.parts.size)
-            val partsText = if (total > item.parts.size) "${item.parts.size} of $total parts" else "${item.parts.size} parts"
+            val partsText = if (total > item.parts.size) "${Stories.bn(item.parts.size)} পর্ব (মোট ${Stories.bn(total)})" else "${Stories.bn(item.parts.size)} পর্ব"
             SegmentedListItem(
                 modifier = if (count == 1) Modifier.clip(RoundedCornerShape(16.dp)) else Modifier,
                 onClick = { onOpenStory(item.key) },
                 shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
                 colors = ListItemDefaults.segmentedColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                overlineContent = { Text("$partsText \u2022 $totalMin min") },
-                supportingContent = if (have > 0) ({ Text("$have downloaded") }) else null,
+                overlineContent = { Text("$partsText \u2022 ${Stories.bn(totalMin)} মিনিট") },
+                supportingContent = if (have > 0) ({ Text("${Stories.bn(have)}টি ডাউনলোড করা") }) else null,
                 trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -281,7 +288,7 @@ private fun StoryRow(
                         item.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleMediumEmphasized, modifier = Modifier.weight(1f),
                     )
-                    Thumb(item.parts.first().video.thumb, Modifier.size(48.dp), 16.dp)
+                    WideThumb(item.parts.first().video.thumb)
                 }
             }
         }
@@ -309,7 +316,6 @@ fun StoryScreen(
     LaunchedEffect(series == null && state is Load.Ok) { if (series == null && state is Load.Ok) onBack() }
 
     Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
         topBar = {
             LargeTopAppBar(
@@ -318,9 +324,7 @@ fun StoryScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
                 actions = {
-                    if (series != null) IconButton(onClick = {
-                        vm.downloadAll(series.parts.map { it.video }, playlist)
-                    }) { Icon(Icons.Filled.DownloadForOffline, "Download all parts") }
+                    if (series != null) DownloadAllPill { vm.downloadAll(series.parts.map { it.video }, playlist) }
                 },
                 scrollBehavior = scroll,
             )
@@ -332,6 +336,7 @@ fun StoryScreen(
             modifier = Modifier.padding(pad).fillMaxSize(),
         ) {
             val parts = series?.parts ?: emptyList()
+            Box(Modifier.fillMaxSize().nestedScroll(scroll.nestedScrollConnection)) {
             LazyColumn(
                 Modifier.fillMaxSize(),
                 state = listState,
@@ -341,6 +346,7 @@ fun StoryScreen(
                 itemsIndexed(parts, key = { _, it -> it.video.id }) { i, part ->
                     EpisodeRow(vm, env, part.video, part.label, null, playlist, onPlay, i, parts.size)
                 }
+            }
             }
         }
     }
@@ -360,5 +366,21 @@ fun ErrorBox(message: String, onRetry: () -> Unit) {
             modifier = Modifier.padding(vertical = 8.dp),
         )
         Button(onClick = onRetry) { Text("Try again") }
+    }
+}
+
+
+/** "Download All" as a tonal pill with an icon. */
+@Composable
+private fun DownloadAllPill(onClick: () -> Unit) {
+    val haptics = rememberHaptics()
+    FilledTonalButton(
+        onClick = { haptics.tap(); onClick() },
+        modifier = Modifier.padding(end = 8.dp),
+        shape = CircleShape,
+    ) {
+        Icon(Icons.Filled.DownloadForOffline, null, Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Download All")
     }
 }

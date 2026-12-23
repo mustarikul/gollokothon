@@ -223,3 +223,17 @@ fun StateDisplayingToggleButton(
         ) { content(color) }
     }
 }
+
+
+/** Material 3 Expressive style haptics: a crisp tick for presses, toggle ticks for play/pause. */
+class Haptics(private val h: androidx.compose.ui.hapticfeedback.HapticFeedback) {
+    fun tap() = h.performHapticFeedback(HapticFeedbackType.ContextClick)
+    fun toggle(on: Boolean) = h.performHapticFeedback(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+    fun tick() = h.performHapticFeedback(HapticFeedbackType.SegmentTick)
+}
+
+@Composable
+fun rememberHaptics(): Haptics {
+    val h = LocalHapticFeedback.current
+    return remember(h) { Haptics(h) }
+}
