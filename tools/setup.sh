@@ -2,14 +2,16 @@
 # One-time setup, run from the project folder in Termux:  bash tools/setup.sh [repo-name]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-REPO="${1:-gollokothon}"
+REPO="${1:-golpokothon}"
+# The signing key keeps its original file names and alias (the same key must sign every release).
 KS="$HOME/.gollokothon-release.jks"
 PASSFILE="$HOME/.gollokothon-release.pass"
 ALIAS="gollokothon"
+[ -f "$HOME/.golpokothon-release.jks" ] && { KS="$HOME/.golpokothon-release.jks"; PASSFILE="$HOME/.golpokothon-release.pass"; ALIAS="golpokothon"; }
 
 echo "==> Installing tools"
 pkg update -y
-pkg install -y git gh openjdk-17 openssl-tool
+pkg install -y git gh openjdk-17 openssl
 
 echo "==> GitHub login"
 if ! gh auth status >/dev/null 2>&1; then
@@ -29,7 +31,7 @@ if [ ! -f "$KS" ]; then
   PASS="$(openssl rand -hex 16)"
   keytool -genkeypair -v -keystore "$KS" -storetype PKCS12 -alias "$ALIAS" \
     -keyalg RSA -keysize 2048 -validity 36500 \
-    -storepass "$PASS" -keypass "$PASS" -dname "CN=Gollokothon"
+    -storepass "$PASS" -keypass "$PASS" -dname "CN=Golpokothon"
   echo "$PASS" > "$PASSFILE"; chmod 600 "$PASSFILE" "$KS"
   echo "Created $KS  -- BACK THIS FILE AND $PASSFILE UP somewhere safe."
 fi

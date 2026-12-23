@@ -108,7 +108,7 @@ fun PlayerScreen(vm: MainViewModel, onClose: () -> Unit, onOpenLocation: () -> U
                             style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            ep?.let { it.playlist ?: it.channel } ?: "", style = MaterialTheme.typography.bodySmall,
+                            ep?.let { app.gollokothon.data.Stories.byline(it.title, it.playlist, it.channel) } ?: "", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }

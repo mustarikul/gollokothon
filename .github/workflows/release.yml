@@ -13,12 +13,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history, to write the changelog from commit messages
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
+      - uses: android-actions/setup-android@v3
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -47,8 +50,17 @@ jobs:
             -PversionName="$VERSION_NAME" \
             -PversionCode="$GITHUB_RUN_NUMBER" \
             --stacktrace
-          cp app/build/outputs/apk/release/app-release.apk "gollokothon-$VERSION_NAME.apk"
-          echo "APK_NAME=gollokothon-$VERSION_NAME.apk" >> "$GITHUB_ENV"
+          cp app/build/outputs/apk/release/app-release.apk "golpokothon-$VERSION_NAME.apk"
+          echo "APK_NAME=golpokothon-$VERSION_NAME.apk" >> "$GITHUB_ENV"
+
+      - name: Write changelog
+        if: github.ref_type == 'tag'
+        run: |
+          PREV="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
+          RANGE="${PREV:+$PREV..}${GITHUB_REF_NAME}"
+          git log "$RANGE" --no-merges --format='%s' | grep -v '^Release v' | grep -v '^Initial commit' | head -30 | sed 's/^/- /' > notes.md || true
+          [ -s notes.md ] || echo "- Improvements and fixes" > notes.md
+          cat notes.md
 
       - uses: actions/upload-artifact@v4
         with:
@@ -60,4 +72,4 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ env.APK_NAME }}
-          generate_release_notes: true
+          body_path: notes.md

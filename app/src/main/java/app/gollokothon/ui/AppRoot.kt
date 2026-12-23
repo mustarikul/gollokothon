@@ -4,6 +4,13 @@ package app.gollokothon.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
@@ -94,6 +101,11 @@ import androidx.compose.runtime.mutableStateMapOf
 import app.gollokothon.data.Channel
 import app.gollokothon.data.PlaylistStub
 
+/** Position spring for page changes: critically damped, so screens glide in without overshooting the edge. */
+internal val NavSpring = androidx.compose.animation.core.spring<androidx.compose.ui.unit.IntOffset>(
+    dampingRatio = 1f, stiffness = 380f, visibilityThreshold = androidx.compose.ui.unit.IntOffset.VisibilityThreshold,
+)
+
 /** Where the user is inside one channel tab: home → playlist → story. Kept per tab. */
 private data class Nav(val playlist: PlaylistStub? = null, val story: String? = null)
 
@@ -119,6 +131,7 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
     val gridStates = Channel.entries.associateWith { rememberLazyGridState() }
     val listStates = remember { mutableMapOf<String, LazyListState>() }
 
+    LaunchedEffect(Unit) { vm.checkForUpdate(auto = true) }
     LaunchedEffect(openPlayerSignal) { if (openPlayerSignal > 0) showPlayer = true }
 
     val ctx = LocalContext.current
@@ -160,7 +173,7 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
                     if (current != null) MiniPlayer(
                         vm = vm,
                         title = Stories.displayTitle(current.title),
-                        subtitle = current.playlist ?: current.channel,
+                        subtitle = Stories.byline(current.title, current.playlist, current.channel),
                         thumb = vm.thumb(current), playing = ui.playing,
                         onToggle = { haptics.toggle(!ui.playing); vm.player.toggle() },
                         onOpen = { haptics.tap(); showPlayer = true },
@@ -208,8 +221,8 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
 
         AnimatedVisibility(
             visible = showPlayer,
-            enter = slideInVertically { it },
-            exit = slideOutVertically { it },
+            enter = slideInVertically(NavSpring) { it } + fadeIn(tween(120)),
+            exit = slideOutVertically(NavSpring) { it } + fadeOut(tween(160)),
         ) {
             PlayerScreen(
                 vm,
@@ -225,6 +238,7 @@ fun AppRoot(vm: MainViewModel = viewModel(), openPlayerSignal: Int = 0) {
                 },
             )
         }
+        UpdateOverlay(vm)
     }
     }
 }
@@ -323,13 +337,19 @@ private fun PredictiveBackLayers(
     val progress = remember { Animatable(0f) }
     var edge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     val dragging by remember { derivedStateOf { progress.value > 0f } }
+    var committedByGesture by remember { mutableStateOf(false) }
+    val fade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
     PredictiveBackHandler(enabled = enabled && depth > 0) { events ->
         try {
             events.collect { e -> edge = e.swipeEdge; progress.snapTo(e.progress) }
             progress.animateTo(1f, tween(160))
+            committedByGesture = true   // the gesture already played the exit; skip the slide
             onPop()
             progress.snapTo(0f)
+            androidx.compose.runtime.withFrameNanos { }
+            androidx.compose.runtime.withFrameNanos { }
+            committedByGesture = false
         } catch (c: CancellationException) {
             withContext(NonCancellable) { progress.animateTo(0f, tween(220)) }
             throw c
@@ -351,6 +371,23 @@ private fun PredictiveBackLayers(
                 translationX = (if (edge == BackEventCompat.EDGE_LEFT) 1f else -1f) * size.width * 0.05f * p
                 if (p > 0f) { clip = true; shape = RoundedCornerShape((28 * p).dp) }
             }
-        ) { content(depth) }
+        ) {
+            // Shared-axis style slide + fade with an expressive spring. Forward: the new screen comes in
+            // on top; back: the screen you leave stays on top and slides away, revealing the one below.
+            AnimatedContent(
+                targetState = depth,
+                transitionSpec = {
+                    val forward = targetState > initialState
+                    when {
+                        committedByGesture -> EnterTransition.None togetherWith ExitTransition.None
+                        forward -> (slideInHorizontally(NavSpring) { it / 3 } + fadeIn(fade)) togetherWith
+                            (slideOutHorizontally(NavSpring) { -it / 6 } + fadeOut(fade))
+                        else -> (slideInHorizontally(NavSpring) { -it / 6 } + fadeIn(fade)) togetherWith
+                            (slideOutHorizontally(NavSpring) { it / 3 } + fadeOut(fade))
+                    }.apply { targetContentZIndex = if (forward) 1f else -1f }
+                },
+                label = "browse",
+            ) { level -> content(level) }
+        }
     }
 }

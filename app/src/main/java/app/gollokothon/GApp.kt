@@ -30,6 +30,7 @@ class GApp : Application(), SingletonImageLoader.Factory {
     lateinit var captionIndex: CaptionIndex
     lateinit var settings: Settings
     lateinit var bundled: BundledCaptions
+    lateinit var updater: app.gollokothon.data.Updater
 
     override fun onCreate() {
         super.onCreate()
@@ -44,6 +45,7 @@ class GApp : Application(), SingletonImageLoader.Factory {
         captionIndex = CaptionIndex(this)
         settings = Settings(this)
         bundled = BundledCaptions(this)
+        updater = app.gollokothon.data.Updater(this, http)
         downloads = Downloads(library, http, captionIndex, bundled) { settings.compact.value }
         downloads.repairThumbs()
         downloads.applyBundled()

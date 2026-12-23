@@ -44,7 +44,7 @@ object Stories {
 
     fun partLabel(index: Int, total: Int?) = if (total != null) "পর্ব ${bn(index)}/${bn(total)}" else "পর্ব ${bn(index)}"
 
-    private data class Parsed(val display: String, val key: String, val index: Int?, val total: Int?)
+    private data class Parsed(val display: String, val key: String, val index: Int?, val total: Int?, val segments: List<String>)
 
     private fun norm(s: String) =
         buildString(s.length) { for (c in s) append(if (c in '\u09E6'..'\u09EF') '0' + (c - '\u09E6') else c) }
@@ -74,8 +74,30 @@ object Stories {
         val segments = SPLIT.split(s).map(::clean).filter { it.isNotEmpty() }
         val display = segments.firstOrNull() ?: clean(raw).ifEmpty { raw }
         val key = NOT_KEY.replace(display.lowercase(), "")
-        return Parsed(display, key, index, total)
+        return Parsed(display, key, index, total, segments)
     }
+
+    private val CHANNEL_MARK = Regex("(?i)golpokothon|golpo\\s*kothon|kollol|kallol")
+
+    /**
+     * Writer line from a title ("<story> N/M | <writer bn> | <writer en> | Golpokothon by Kollol"):
+     * the segments between the story title and the channel mark, joined as "বাংলা - English".
+     * Null when the title doesn't carry one.
+     */
+    fun writer(raw: String): String? {
+        val segs = parse(raw).segments
+        if (segs.size < 2) return null
+        val end = segs.indexOfLast { CHANNEL_MARK.containsMatchIn(it) }.let { if (it < 0) segs.size else it }
+        val mid = segs.subList(1, end).filter { it.length in 2..60 }
+        val bn = mid.firstOrNull() ?: return null
+        // The English name is the first Latin-script segment ("Ashapurna Debi"); tags like "সত্যবতী ট্রিলজি" are skipped.
+        val en = mid.drop(1).firstOrNull { seg -> seg.any { it in 'A'..'Z' || it in 'a'..'z' } }
+        return listOfNotNull(bn, en).joinToString(" - ")
+    }
+
+    /** What to show under a title everywhere: the writer, else the playlist, else the channel. */
+    fun byline(title: String, playlist: String?, channel: String): String =
+        writer(title) ?: playlist ?: channel
 
     /** Story title with the part marker moved to the end in Bengali: "দক্ষিণায়নের দিন (১/৮)". */
     fun displayTitle(raw: String): String {

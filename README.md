@@ -11,7 +11,7 @@ time-synced Bengali transcripts. Kotlin, Jetpack Compose, Material 3 Expressive,
 ## Build and release (Termux)
 
     termux-setup-storage
-    unzip ~/storage/downloads/gollokothon.zip -d ~ && cd ~/gollokothon
+    unzip ~/storage/downloads/golpokothon.zip -d ~ && cd ~/golpokothon
     bash tools/setup.sh          # once: tools, GitHub login, repo, signing key + secrets
     bash tools/release.sh        # every release: commit, bump patch, tag, push, watch build
 

@@ -31,6 +31,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val vmHolder by lazy { androidx.lifecycle.ViewModelProvider(this)[MainViewModel::class.java] }
+
+    override fun onStart() {
+        super.onStart()
+        vmHolder.refreshGreeting()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

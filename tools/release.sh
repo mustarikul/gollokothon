@@ -19,7 +19,7 @@ echo "$NEW" > VERSION
 
 git add -A
 git commit -m "${msg:-Release v$NEW}"
-git tag -a "v$NEW" -m "v$NEW"
+git tag -a "v$NEW" -m "${msg:-Release v$NEW}"
 git push origin HEAD "v$NEW"
 
 echo

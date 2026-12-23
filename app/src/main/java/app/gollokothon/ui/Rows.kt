@@ -3,6 +3,7 @@
 package app.gollokothon.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,7 +18,9 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material3.CircularWavyProgressIndicator
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.rounded.Pause
@@ -110,7 +113,7 @@ fun EpisodePlayButton(
         return
     }
 
-    val completed = downloaded && !current && remember(id, env.rev, env.playingId) { vm.isCompleted(id) }
+    val completed = downloaded && !(current && env.isPlaying) && remember(id, env.rev, env.playingId, env.isPlaying) { vm.isCompleted(id) }
     val savedRaw = if (current || !downloaded) 0L else remember(id, env.playingId, env.rev) { vm.savedPosition(id) }
 
     @Composable
@@ -180,7 +183,6 @@ fun EpisodeRow(
         vm.hasBundled(v.id) -> "AI CC"
         else -> null
     }
-    var menu by remember { mutableStateOf(false) }
 
     SegmentedListItem(
         modifier = if (count == 1) Modifier.clip(RoundedCornerShape(16.dp)) else Modifier,
@@ -215,16 +217,10 @@ fun EpisodeRow(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (ep != null) {
                         val size = remember(ep.id) { vm.audioSize(ep) }
+                        val haptics = rememberHaptics()
+                        DeleteChip { haptics.tap(); vm.delete(ep) }
+                        Spacer(Modifier.width(8.dp))
                         SizePill(fmtSize(size))
-                        androidx.compose.foundation.layout.Box {
-                            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More") }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Delete download") },
-                                    onClick = { menu = false; vm.delete(ep) },
-                                )
-                            }
-                        }
                     } else {
                         SizePill("~" + fmtSize(estimateBytes(v.durationSec, env.compact)))
                     }
@@ -245,7 +241,7 @@ fun ContinueRow(
         onClick = onOpen,
         shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
         colors = rowColors(),
-        overlineContent = { Text(ep.playlist ?: ep.channel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        overlineContent = { Text(app.gollokothon.data.Stories.byline(ep.title, ep.playlist, ep.channel), maxLines = 1, overflow = TextOverflow.Ellipsis) },
     ) {
         Column {
             Spacer(Modifier.height(8.dp))
@@ -260,5 +256,19 @@ fun ContinueRow(
             Spacer(Modifier.height(8.dp))
             EpisodePlayButton(vm, env, ep.id, ep.durationSec, true, null, onPlay) {}
         }
+    }
+}
+
+/** Small rounded bin chip, shown left of the size chip once an episode is downloaded. */
+@Composable
+fun DeleteChip(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.height(36.dp).width(44.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Delete, "Delete download", Modifier.size(20.dp)) }
     }
 }

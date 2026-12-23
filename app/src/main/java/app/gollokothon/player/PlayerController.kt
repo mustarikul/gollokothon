@@ -117,14 +117,21 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         _rev.value++
     }
 
-    private fun mediaItem(e: Episode, file: File) = MediaItem.Builder()
+    private fun mediaItem(e: Episode, file: File): MediaItem {
+        // Prefer the thumbnail saved next to the audio, so the notification/QS artwork works offline.
+        val local = e.localThumb?.let { File(file.parentFile, it) }?.takeIf { it.exists() }
+        val artwork = local?.let(Uri::fromFile) ?: e.thumb?.let(Uri::parse)
+        return buildItem(e, file, artwork)
+    }
+
+    private fun buildItem(e: Episode, file: File, artwork: Uri?) = MediaItem.Builder()
         .setMediaId(e.id)
         .setUri(Uri.fromFile(file))
         .setMediaMetadata(
             MediaMetadata.Builder()
                 .setTitle(app.gollokothon.data.Stories.displayTitle(e.title))
-                .setArtist(e.playlist ?: e.channel)
-                .setArtworkUri(e.thumb?.let(Uri::parse))
+                .setArtist(app.gollokothon.data.Stories.byline(e.title, e.playlist, e.channel))
+                .setArtworkUri(artwork)
                 .build()
         )
         .build()

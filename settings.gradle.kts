@@ -15,5 +15,5 @@ dependencyResolutionManagement {
         maven("https://jitpack.io")
     }
 }
-rootProject.name = "gollokothon"
+rootProject.name = "golpokothon"
 include(":app")

@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.gollokothon.MainViewModel
+import app.gollokothon.data.UpdateState
 import coil3.SingletonImageLoader
 
 private fun mb(bytes: Long) = "%.1f MB".format(bytes / 1_000_000.0)
@@ -59,6 +60,9 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit) {
     var downloads by remember { mutableLongStateOf(vm.downloadsBytes()) }
     var cache by remember { mutableLongStateOf(loader.diskCache?.size ?: 0L) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // The update card lives in the main window, so close this dialog when it opens.
+    val updateShown by vm.showUpdate.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(updateShown) { if (updateShown) onDismiss() }
 
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
@@ -103,6 +107,26 @@ fun SettingsDialog(vm: MainViewModel, onDismiss: () -> Unit) {
                     if (compact) "Opus around 70 kbps: roughly half the size, still clear for speech."
                     else "YouTube's highest audio quality, about 128 kbps AAC (roughly 1 MB per minute)."
                 )
+
+                Heading("App updates")
+                val update by vm.update.collectAsStateWithLifecycle()
+                Text("Installed version: ${vm.currentVersion}", style = MaterialTheme.typography.bodyLarge)
+                Hint(
+                    when (val u = update) {
+                        is UpdateState.Checking -> "Checking GitHub…"
+                        is UpdateState.UpToDate -> "You're on the latest version."
+                        is UpdateState.Available -> "Version ${u.info.version} is available."
+                        is UpdateState.Failed -> u.message
+                        else -> "Updates come from this app's GitHub releases."
+                    }
+                )
+                val available = update is UpdateState.Available || update is UpdateState.NeedsPermission ||
+                    update is UpdateState.Failed && (update as UpdateState.Failed).info != null
+                FilledTonalButton(
+                    onClick = { haptics.tap(); if (available) vm.openUpdate() else vm.checkForUpdate(auto = false) },
+                    enabled = update !is UpdateState.Checking,
+                    modifier = Modifier.padding(top = 8.dp),
+                ) { Text(if (available) "View update" else "Check for updates") }
 
                 Heading("Storage")
                 Text("Downloaded episodes: ${mb(downloads)}", style = MaterialTheme.typography.bodyLarge)

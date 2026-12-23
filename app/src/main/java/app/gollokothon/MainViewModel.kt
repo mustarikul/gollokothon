@@ -54,6 +54,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setArtworkColors(on: Boolean) = g.settings.setArtworkColors(on)
     val player = PlayerController(app, viewModelScope)
 
+    private val _greeting = MutableStateFlow(app.gollokothon.ui.Greetings.pick())
+    private var greetedAt = System.currentTimeMillis()
+    /** Header line on both home screens; changes each time the app is opened (or after a long break). */
+    val greeting: StateFlow<String> = _greeting.asStateFlow()
+    fun refreshGreeting() {
+        if (System.currentTimeMillis() - greetedAt > 20 * 60_000L) {
+            _greeting.value = app.gollokothon.ui.Greetings.pick(); greetedAt = System.currentTimeMillis()
+        }
+    }
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     /** One-off messages for the snackbar ("Updated", "Up to date", ...). */
     val events: SharedFlow<String> = _events.asSharedFlow()
@@ -293,6 +303,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun downloadAll(list: List<VideoStub>, playlist: PlaylistStub?) = list.forEach { g.downloads.start(it, playlist) }
 
     fun thumb(e: Episode): Any? = g.library.thumbModel(e)
+
+    // ---- in-app updates ----
+    val update: StateFlow<app.gollokothon.data.UpdateState> = g.updater.state
+    val currentVersion: String get() = g.updater.currentVersion
+    private val _showUpdate = MutableStateFlow(false)
+    /** The full-screen update card is up. */
+    val showUpdate: StateFlow<Boolean> = _showUpdate.asStateFlow()
+    private var checkedOnce = false
+
+    /** [auto]: the check made when the app opens (once per launch; only pops the card up for a new version). */
+    fun checkForUpdate(auto: Boolean) {
+        if (auto) { if (checkedOnce) return; checkedOnce = true }
+        viewModelScope.launch {
+            g.updater.checkForUpdate()
+            if (g.updater.state.value is app.gollokothon.data.UpdateState.Available) _showUpdate.value = true
+        }
+    }
+    fun openUpdate() { _showUpdate.value = true }
+    fun dismissUpdate() { _showUpdate.value = false }
+    fun installUpdate(info: app.gollokothon.data.ReleaseInfo) = g.updater.install(info)
+    fun canInstallUpdates() = g.updater.canInstall()
+    fun resetUpdate() = g.updater.reset()
 
     fun isCompleted(id: String) = player.completed(id)
 

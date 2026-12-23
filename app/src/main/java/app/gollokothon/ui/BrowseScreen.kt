@@ -109,7 +109,7 @@ fun HomeScreen(
         topBar = {
             CenterAlignedTopAppBar(
                 scrollBehavior = scroll,
-                title = { Text(channel.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(vm.greeting.collectAsStateWithLifecycle().value, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 actions = {
                     FilledIconButton(
                         shapes = IconButtonDefaults.shapes(),
@@ -143,7 +143,7 @@ fun HomeScreen(
                         library.filter {
                             it.playlistUrl in urls &&
                                 (it.id == env.playingId || usableSaved(vm.savedPosition(it.id), it.durationSec) > 0)
-                        }.sortedByDescending { vm.lastPlayed(it.id) }.take(5)
+                        }.sortedByDescending { vm.lastPlayed(it.id) }.take(3)
                     }
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(150.dp),
